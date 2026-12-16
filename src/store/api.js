@@ -3,8 +3,6 @@
 // (données dans le navigateur) : c'est le mode utilisé par l'aperçu Craft Anything.
 // Sur ton serveur, indique l'adresse de api.php, par exemple "/backend/api.php".
 
-const CONFIG_URL = `${import.meta.env.BASE_URL}config.json`;
-
 export const COLLECTIONS = [
   'users',
   'products',
@@ -17,18 +15,51 @@ export const COLLECTIONS = [
 ];
 
 let apiUrl = '';
+let apiError = '';
+
+function resolveApiUrl(raw, configUrl) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  // URL absolue (https://...) : on la garde telle quelle.
+  if (/^https?:\/\//i.test(value)) return value.replace(/\/$/, '');
+  // Chemin absolu depuis la racine du domaine (/backend/api.php) : tel quel.
+  if (value.startsWith('/')) return value.replace(/\/$/, '');
+  // Chemin relatif (backend/api.php) : on le résout par rapport au fichier config.json trouvé.
+  try {
+    const base = new URL(configUrl, window.location.href);
+    return new URL(value, base).toString().replace(/\/$/, '');
+  } catch {
+    return value.replace(/\/$/, '');
+  }
+}
 
 export async function loadApiConfig() {
-  try {
-    const response = await fetch(CONFIG_URL, { cache: 'no-store' });
-    if (!response.ok) return { apiUrl: '' };
-    const config = await response.json();
-    apiUrl = String(config?.apiUrl || '').trim().replace(/\/$/, '');
-    return { apiUrl };
-  } catch {
-    apiUrl = '';
-    return { apiUrl: '' };
+  // On essaie plusieurs emplacements : selon la page (route directe ou sous-dossier),
+  // le fichier config.json peut être à côté de la page ou à la racine du site.
+  const base = (import.meta.env.BASE_URL || './').replace(/\/?$/, '/');
+  const candidates = [
+    `${base}config.json`,
+    './config.json',
+    '../config.json',
+    '/config.json',
+  ];
+  const tried = [...new Set(candidates)];
+  for (const url of tried) {
+    try {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) continue;
+      const config = await response.json();
+      if (config && typeof config === 'object' && !Array.isArray(config)) {
+        apiUrl = resolveApiUrl(config?.apiUrl, url);
+        apiError = '';
+        return { apiUrl };
+      }
+    } catch {
+      /* on essaie l'emplacement suivant */
+    }
   }
+  apiUrl = '';
+  return { apiUrl: '' };
 }
 
 export function hasApi() {
@@ -38,20 +69,40 @@ export function hasApi() {
 async function call(action, payload = {}) {
   if (!apiUrl) throw new Error('Aucune API configurée.');
   const separator = apiUrl.includes('?') ? '&' : '?';
-  const response = await fetch(`${apiUrl}${separator}action=${encodeURIComponent(action)}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  let response;
+  try {
+    response = await fetch(`${apiUrl}${separator}action=${encodeURIComponent(action)}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch (networkError) {
+    const err = new Error('Impossible de joindre le serveur (API introuvable ou réseau). Vérifie que le dossier backend/ est bien sur le serveur et que config.json pointe vers api.php.');
+    err.kind = 'network';
+    throw err;
+  }
+  const text = await response.text();
   let data;
   try {
-    data = await response.json();
+    data = JSON.parse(text);
   } catch {
-    throw new Error('Le serveur a renvoyé une réponse illisible.');
+    // Réponse non-JSON : souvent le fichier PHP servi tel quel (aperçu statique)
+    // ou PHP non activé sur l'hébergement. On signale "pas de backend" pour
+    // permettre le mode local en aperçu, sans confondre avec une vraie erreur BDD.
+    const looksLikePhp = text.trimStart().startsWith('<?php') || text.includes('FoyerPulse — API PHP');
+    const err = new Error(
+      looksLikePhp
+        ? "Le serveur ne fait pas tourner PHP (le fichier api.php est renvoyé tel quel). Installe le site sur un hébergement PHP/MariaDB."
+        : 'Le serveur a répondu, mais pas au format attendu. Vérifie que PHP est bien activé sur ton hébergement et que backend/api.php est accessible.'
+    );
+    err.kind = looksLikePhp ? 'no_php' : 'server';
+    throw err;
   }
   if (!response.ok || data?.ok === false) {
-    throw new Error(data?.error || `Erreur du serveur (${response.status}).`);
+    const err = new Error(data?.error || `Erreur du serveur (${response.status}).`);
+    err.kind = 'server';
+    throw err;
   }
   return data;
 }

@@ -5,7 +5,7 @@ import AuthShell from '../components/AuthShell.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
 export default function Setup() {
-  const { setupOwner, notify } = useApp();
+  const { setupOwner, notify, serverError, mode } = useApp();
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
@@ -15,20 +15,23 @@ export default function Setup() {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
   const update = (key) => (event) => {
     setForm((previous) => ({ ...previous, [key]: event.target.value }));
   };
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     setError('');
     if (form.password !== form.confirm) {
       setError('Les deux mots de passe ne correspondent pas.');
       return;
     }
-    const result = setupOwner(form);
+    setBusy(true);
+    const result = await setupOwner(form);
+    setBusy(false);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -49,6 +52,13 @@ export default function Setup() {
       }
     >
       <form className="form auth-form" onSubmit={submit}>
+        {mode === 'api_error' && serverError ? (
+          <p className="form__error" role="alert">
+            {serverError}
+            <br />
+            <small>Le site ne peut pas se connecter à la base de données. Vérifie <code>backend/config.php</code> puis importe <code>backend/schema.sql</code> dans ta base MariaDB.</small>
+          </p>
+        ) : null}
         <div className="form__row">
           <label className="field">
             <span>Prénom</span>
@@ -117,8 +127,8 @@ export default function Setup() {
 
         {error ? <p className="form__error">{error}</p> : null}
 
-        <button type="submit" className="btn btn--primary btn--block btn--lg">
-          Créer le compte propriétaire <ArrowRight size={18} />
+        <button type="submit" className="btn btn--primary btn--block btn--lg" disabled={busy}>
+          {busy ? 'Création du compte…' : 'Créer le compte propriétaire'} <ArrowRight size={18} />
         </button>
         <p className="form__legal">
           Après l’installation, la boutique, les activités et les actualités seront vides : le Bureau les remplit au fur et à mesure.

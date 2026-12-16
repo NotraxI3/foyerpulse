@@ -6,7 +6,7 @@ import { ClassSelect } from '../components/UI.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
 export default function Register() {
-  const { currentUser, register, notify } = useApp();
+  const { currentUser, register, notify, serverError, mode } = useApp();
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
@@ -18,6 +18,7 @@ export default function Register() {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const redirect = params.get('redirect');
@@ -30,7 +31,7 @@ export default function Register() {
     setForm((previous) => ({ ...previous, [key]: value }));
   };
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     setError('');
     if (form.password !== form.confirm) {
@@ -41,13 +42,15 @@ export default function Register() {
       setError('Merci de confirmer l’utilisation de tes informations par le foyer.');
       return;
     }
-    const result = register({
+    setBusy(true);
+    const result = await register({
       firstName: form.firstName,
       lastName: form.lastName,
       email: form.email,
       password: form.password,
       classe: form.classe,
     });
+    setBusy(false);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -68,6 +71,13 @@ export default function Register() {
       }
     >
       <form className="form auth-form" onSubmit={submit}>
+        {mode === 'api_error' && serverError ? (
+          <p className="form__error" role="alert">
+            {serverError}
+            <br />
+            <small>Le site ne peut pas se connecter à la base de données. Vérifie <code>backend/config.php</code> puis importe <code>backend/schema.sql</code> dans ta base MariaDB.</small>
+          </p>
+        ) : null}
         <div className="form__row">
           <label className="field">
             <span>Prénom</span>
@@ -172,8 +182,8 @@ export default function Register() {
 
         {error ? <p className="form__error">{error}</p> : null}
 
-        <button type="submit" className="btn btn--primary btn--block btn--lg">
-          Créer mon compte <ArrowRight size={18} />
+        <button type="submit" className="btn btn--primary btn--block btn--lg" disabled={busy}>
+          {busy ? 'Création du compte…' : 'Créer mon compte'} <ArrowRight size={18} />
         </button>
         <p className="form__legal">
           Tes informations restent réservées au foyer et ne sont jamais partagées à l’extérieur.

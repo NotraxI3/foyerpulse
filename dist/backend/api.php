@@ -106,21 +106,31 @@ function database(array $config): PDO
 {
     static $pdo = null;
     if ($pdo instanceof PDO) return $pdo;
-    $dsn = sprintf(
-        'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
-        $config['db_host'] ?? 'localhost',
-        (int)($config['db_port'] ?? 3306),
-        $config['db_name'] ?? 'foyerpulse'
-    );
+    $host = $config['db_host'] ?? 'localhost';
+    $port = (int)($config['db_port'] ?? 3306);
+    $name = $config['db_name'] ?? 'foyerpulse';
+    $user = $config['db_user'] ?? '';
+    $pass = $config['db_pass'] ?? '';
+    $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $name);
     try {
-        $pdo = new PDO($dsn, $config['db_user'] ?? '', $config['db_pass'] ?? '', [
+        $pdo = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
     } catch (PDOException $e) {
         error_log('FoyerPulse — connexion MariaDB : ' . $e->getMessage());
-        fail('Connexion à la base de données impossible. Vérifie backend/config.php.', 500);
+        $hint = 'Connexion à la base de données impossible. Vérifie backend/config.php (adresse, nom de base, utilisateur, mot de passe).';
+        // Message plus précis (sans révéler le mot de passe) pour aider à corriger.
+        $msg = $e->getMessage();
+        if (stripos($msg, 'Access denied') !== false) {
+            $hint = "Connexion refusée par MariaDB : l'utilisateur ou le mot de passe est incorrect dans backend/config.php.";
+        } elseif (stripos($msg, 'Unknown database') !== false) {
+            $hint = "La base de données « {$name} » n'existe pas. Crée-la puis importe backend/schema.sql.";
+        } elseif (stripos($msg, 'Connection refused') !== false || stripos($msg, 'No such file') !== false || stripos($msg, 'timed out') !== false) {
+            $hint = "Impossible de joindre le serveur MariaDB ({$host}:{$port}). Vérifie l'adresse et le port dans backend/config.php.";
+        }
+        fail($hint, 500);
     }
     return $pdo;
 }
@@ -324,9 +334,18 @@ function bootstrap(PDO $pdo): array
     $staff = isStaff($user);
     $uid = $user['id'] ?? '';
 
+    // Un élève connecté doit recevoir son propre compte dans la réponse,
+    // sinon l'interface le considère comme déconnecté après login/inscription.
+    $visibleUsers = [];
+    if ($staff) {
+        $visibleUsers = array_map('safeUser', readCollection($pdo, 'users'));
+    } elseif ($user) {
+        $visibleUsers = [safeUser($user)];
+    }
+
     $db = [
         'version' => 2,
-        'users' => $staff ? array_map('safeUser', readCollection($pdo, 'users')) : [],
+        'users' => $visibleUsers,
         'products' => readCollection($pdo, 'products', $staff ? null : 'active = 1'),
         'activities' => readCollection($pdo, 'activities', $staff ? null : 'published = 1'),
         'registrations' => readCollection($pdo, 'registrations'),

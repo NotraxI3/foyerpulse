@@ -5,11 +5,12 @@ import AuthShell from '../components/AuthShell.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
 export default function Login() {
-  const { currentUser, login, notify } = useApp();
+  const { currentUser, login, notify, serverError, mode } = useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const redirect = params.get('redirect');
@@ -17,10 +18,12 @@ export default function Login() {
 
   if (currentUser) return <Navigate to={target} replace />;
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     setError('');
-    const result = login(email, password);
+    setBusy(true);
+    const result = await login(email, password);
+    setBusy(false);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -41,6 +44,13 @@ export default function Login() {
       }
     >
       <form className="form auth-form" onSubmit={submit}>
+        {mode === 'api_error' && serverError ? (
+          <p className="form__error" role="alert">
+            {serverError}
+            <br />
+            <small>Le site ne peut pas se connecter à la base de données. Vérifie <code>backend/config.php</code> puis importe <code>backend/schema.sql</code> dans ta base MariaDB.</small>
+          </p>
+        ) : null}
         <label className="field">
           <span>Adresse e-mail</span>
           <span className="input-icon">
@@ -78,8 +88,8 @@ export default function Login() {
           </span>
         </label>
         {error ? <p className="form__error">{error}</p> : null}
-        <button type="submit" className="btn btn--primary btn--block btn--lg">
-          Se connecter <ArrowRight size={18} />
+        <button type="submit" className="btn btn--primary btn--block btn--lg" disabled={busy}>
+          {busy ? 'Connexion…' : 'Se connecter'} <ArrowRight size={18} />
         </button>
         <p className="form__legal">
           Le site est neuf : le compte propriétaire est créé à la première ouverture. Le Bureau crée ensuite les comptes élèves, admins et vendeurs.

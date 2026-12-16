@@ -43,6 +43,7 @@ export function AppProvider({ children }) {
   // 'loading' tant qu'on vérifie config.json, puis 'local' ou 'api'.
   const [mode, setMode] = useState('loading');
   const modeRef = useRef('loading');
+  const serverErrorRef = useRef('');
   const pendingOpsRef = useRef([]);
   const flushTimerRef = useRef(null);
 
@@ -152,6 +153,8 @@ export function AppProvider({ children }) {
 
   // Au démarrage : si config.json contient une adresse API, on utilise MariaDB ;
   // sinon on garde le mode local (aperçu statique, sans serveur).
+  const [serverError, setServerError] = useState('');
+
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -162,17 +165,34 @@ export function AppProvider({ children }) {
           const data = await api.bootstrap();
           if (!alive) return;
           applyRemote(data);
+          setServerError('');
           setModeSafe('api');
           return;
         } catch (error) {
-          console.warn('API indisponible, bascule en mode local.', error);
-          // Le serveur PHP/MariaDB n'est pas joignable (aperçu, ou configuration à faire) :
-          // on bascule en mode local pour que le site reste utilisable.
-          notify(
-            'Le serveur n’a pas répondu. Le site fonctionne quand même sur cet appareil (données enregistrées dans le navigateur). Pour partager les données entre plusieurs appareils, configure la base MariaDB (voir le README).',
-            'info',
-            'Mode local'
-          );
+          console.warn('API indisponible ou erreur serveur.', error);
+          // Deux cas :
+          // - le serveur PHP a répondu avec une vraie erreur (BDD mal configurée, etc.) :
+          //   on affiche le vrai message pour aider à corriger, sans basculer en mode local.
+          // - le backend n'est pas joignable du tout (aperçu statique, pas de PHP) :
+          //   on bascule en mode local pour que le site reste utilisable.
+          if (error?.kind === 'server') {
+            const message = error.message || 'Le serveur a signalé une erreur.';
+            serverErrorRef.current = message;
+            setServerError(message);
+            setModeSafe('api_error');
+            notify(message, 'error', 'Connexion à la base de données');
+            return;
+          }
+          // no_php / network : pas de backend actif, on reste en mode local silencieusement utile.
+          serverErrorRef.current = '';
+          setServerError('');
+          if (error?.kind !== 'no_php') {
+            notify(
+              'Le serveur n’a pas répondu. Le site fonctionne quand même sur cet appareil (données enregistrées dans le navigateur). Pour partager les données entre plusieurs appareils, configure la base MariaDB (voir le README).',
+              'info',
+              'Mode local'
+            );
+          }
         }
       }
       if (alive) setModeSafe('local');
@@ -189,6 +209,9 @@ export function AppProvider({ children }) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!cleanEmail || !password) {
       return { ok: false, error: 'Renseigne ton adresse e-mail et ton mot de passe.' };
+    }
+    if (modeRef.current === 'api_error') {
+      return { ok: false, error: serverErrorRef.current || 'Connexion à la base impossible.' };
     }
     if (modeRef.current === 'api') {
       try {
@@ -225,6 +248,9 @@ export function AppProvider({ children }) {
     }
     if (dbRef.current.users.some((user) => user.email.toLowerCase() === cleanEmail)) {
       return { ok: false, error: 'Un compte existe déjà avec cette adresse e-mail.' };
+    }
+    if (modeRef.current === 'api_error') {
+      return { ok: false, error: serverErrorRef.current || 'Connexion à la base impossible.' };
     }
     if (modeRef.current === 'api') {
       try {
@@ -271,6 +297,9 @@ export function AppProvider({ children }) {
     }
     if (String(password || '').length < 6) {
       return { ok: false, error: 'Choisis un mot de passe de 6 caractères minimum.' };
+    }
+    if (modeRef.current === 'api_error') {
+      return { ok: false, error: serverErrorRef.current || 'Connexion à la base impossible.' };
     }
     if (modeRef.current === 'api') {
       try {
@@ -866,6 +895,8 @@ export function AppProvider({ children }) {
     currentUser,
     isStaff,
     isOwner,
+    mode,
+    serverError,
     cart,
     cartItems,
     cartCount,

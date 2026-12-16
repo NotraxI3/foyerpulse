@@ -21,11 +21,13 @@ Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + M
    npm run build
    ```
 4. Dépose sur ton serveur le contenu de `dist/` (le site, avec le dossier `backend/` déjà copié dedans) **ou** le contenu de `dist/` et le dossier `backend/` à côté.
-5. Dans `public/config.json` (avant la compilation) ou `dist/config.json` (après), indique l’adresse de l’API :
+5. Dans `public/config.json` (avant la compilation) ou `dist/config.json` (après), indique l'adresse de l'API :
    - site et API sur le même domaine : `{ "apiUrl": "/backend/api.php" }`
+   - site installé dans un sous-dossier : `{ "apiUrl": "backend/api.php" }` (chemin relatif)
    - API sur un autre domaine : `{ "apiUrl": "https://exemple.fr/backend/api.php" }` et passe `cookie_samesite` à `None` dans `backend/config.php` (avec HTTPS).
+6. **Vérifie la connexion** en ouvrant `https://ton-domaine/backend/status.php` dans le navigateur. Cette page indique précisément ce qui manque (mot de passe, base absente, tables non importées, extension PHP manquante). Quand tout est vert, ouvre la page d'accueil du site.
 
-Le site appelle alors l’API PHP, qui enregistre les comptes, commandes, inscriptions, adhésions, actualités et budget dans MariaDB. Les mots de passe sont hachés côté serveur, les prix et les stocks sont revérifiés côté serveur, et les droits sont vérifiés selon le rôle. Si l’API est absente ou injoignable, le site repasse automatiquement en mode local pour rester utilisable.
+Le site appelle alors l'API PHP, qui enregistre les comptes, commandes, inscriptions, adhésions, actualités et budget dans MariaDB. Les mots de passe sont hachés côté serveur, les prix et les stocks sont revérifiés côté serveur, et les droits sont vérifiés selon le rôle. Si l'API est absente ou injoignable, le site repasse automatiquement en mode local pour rester utilisable. Si le serveur PHP répond avec une erreur de base, le site affiche le message exact au lieu de masquer le problème : corrige `backend/config.php` puis recharge la page.
 
 ## Première utilisation
 
