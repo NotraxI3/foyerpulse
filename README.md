@@ -1,0 +1,52 @@
+# FoyerPulse
+
+Site du foyer du lycée Saint-Michel, en français et responsive : accueil, boutique, activités, carte de membre, actualités, comptes élèves et espace Bureau.
+
+Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + MariaDB** pour la base de données et l’API. Il n’y a pas de TypeScript.
+
+## Ce que le site permet
+
+- **Visiteurs** : consulter l’accueil, les produits, les activités et les actualités.
+- **Élèves connectés** : commander à la boutique (paiement en espèces au retrait), s’inscrire/se désinscrire d’une activité, demander une carte de membre et suivre leurs informations dans « Mon compte ».
+- **Bureau** : gérer les produits, les stocks, les commandes (en attente → prête → récupérée), les activités et les inscrits, les demandes d’adhésion, les actualités et le budget (recettes/dépenses).
+- **Propriétaire** : mêmes accès que le Bureau, et peut aussi attribuer ou retirer le rôle Bureau.
+
+## Installation (avec base de données MariaDB)
+
+1. Crée une base MariaDB (par exemple `foyerpulse`) puis importe `backend/schema.sql` (phpMyAdmin > onglet SQL, ou `mariadb -u UTILISATEUR -p foyerpulse < backend/schema.sql`).
+2. Vérifie les identifiants dans `backend/config.php` : l’adresse de la base, le port, le nom de la base, l’utilisateur et le mot de passe sont déjà renseignés. À adapter si ton hébergement change ces valeurs.
+3. Installe et construis le site :
+   ```bash
+   npm install
+   npm run build
+   ```
+4. Dépose sur ton serveur le contenu de `dist/` (le site, avec le dossier `backend/` déjà copié dedans) **ou** le contenu de `dist/` et le dossier `backend/` à côté.
+5. Dans `public/config.json` (avant la compilation) ou `dist/config.json` (après), indique l’adresse de l’API :
+   - site et API sur le même domaine : `{ "apiUrl": "/backend/api.php" }`
+   - API sur un autre domaine : `{ "apiUrl": "https://exemple.fr/backend/api.php" }` et passe `cookie_samesite` à `None` dans `backend/config.php` (avec HTTPS).
+
+Le site appelle alors l’API PHP, qui enregistre les comptes, commandes, inscriptions, adhésions, actualités et budget dans MariaDB. Les mots de passe sont hachés côté serveur, les prix et les stocks sont revérifiés côté serveur, et les droits sont vérifiés selon le rôle. Si l’API est absente ou injoignable, le site repasse automatiquement en mode local pour rester utilisable.
+
+## Première utilisation
+
+1. Ouvre le site : la page d’installation s’affiche (base vide).
+2. Crée le compte **propriétaire**.
+3. Depuis l’espace Bureau, ajoute les produits, activités et actualités, puis crée les comptes du Bureau si besoin.
+4. Les élèves créent leur compte depuis la page « Inscription ».
+
+## Lancer sans serveur PHP (aperçu local)
+
+Si `public/config.json` laisse `"apiUrl": ""`, le site fonctionne en mode local dans le navigateur (sauvegarde `localStorage`). C’est pratique pour tester l’interface, mais ce n’est pas un mode partagé entre plusieurs ordinateurs. Pour un usage réel partagé, configure MariaDB + PHP comme ci-dessus.
+
+Pour prévisualiser le build statique :
+
+```bash
+npm run build
+npx serve dist
+```
+
+## Notes
+
+- Classes proposées : Seconde 1 à 6, Première 1 à 6 + Première ST2S, Terminale 1 à 6 + Terminale ST2S.
+- Paiement boutique : **en espèces au retrait au foyer** (aucun paiement en ligne).
+- Le build produit aussi les dossiers de routes (`boutique/`, `activites/`, etc.) et un `404.html` pour les hébergements statiques.

@@ -1,0 +1,641 @@
+<?php
+/**
+ * FoyerPulse — API PHP + MariaDB
+ *
+ * Une seule entrée : api.php?action=XXX
+ * Toutes les écritures passent par ici : les données sont donc enregistrées dans MariaDB
+ * et partagées entre tous les ordinateurs, et les mots de passe sont hachés côté serveur.
+ */
+declare(strict_types=1);
+
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: no-store');
+
+$config = require __DIR__ . '/config.php';
+
+/* ---------- Autorisation d'accès depuis un autre domaine ---------- */
+$allowedOrigins = $config['allowed_origins'] ?? ['*'];
+$requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if (in_array('*', $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . ($requestOrigin !== '' ? $requestOrigin : '*'));
+    header('Access-Control-Allow-Credentials: true');
+} elseif ($requestOrigin !== '' && in_array($requestOrigin, $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $requestOrigin);
+    header('Access-Control-Allow-Credentials: true');
+    header('Vary: Origin');
+}
+header('Access-Control-Allow-Headers: Content-Type');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+    http_response_code(204);
+    exit;
+}
+
+/* ---------- Petites fonctions utiles ---------- */
+// Quelques hébergements n'activent pas mbstring : ces replis suffisent pour nos champs.
+if (!function_exists('mb_substr')) {
+    function mb_substr(string $s, int $start, ?int $length = null, ?string $encoding = null): string
+    {
+        return $length === null ? substr($s, $start) : substr($s, $start, $length);
+    }
+}
+if (!function_exists('mb_strlen')) {
+    function mb_strlen(string $s, ?string $encoding = null): int
+    {
+        return strlen($s);
+    }
+}
+if (!function_exists('mb_strtolower')) {
+    function mb_strtolower(string $s, ?string $encoding = null): string
+    {
+        return strtolower($s);
+    }
+}
+
+function respond(array $data, int $code = 200): void
+{
+    http_response_code($code);
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function fail(string $message, int $code = 400): void
+{
+    respond(['ok' => false, 'error' => $message], $code);
+}
+
+function requestBody(): array
+{
+    $raw = file_get_contents('php://input');
+    if ($raw === false || $raw === '') return [];
+    $data = json_decode($raw, true);
+    return is_array($data) ? $data : [];
+}
+
+function text($value, int $max = 255): string
+{
+    return mb_substr(trim((string)($value ?? '')), 0, $max);
+}
+
+function toDbDate($value, ?string $fallback = null): ?string
+{
+    if (!$value) return $fallback;
+    $ts = strtotime((string)$value);
+    return $ts === false ? $fallback : date('Y-m-d H:i:s', $ts);
+}
+
+function toIso($value): ?string
+{
+    if ($value === null || $value === '') return null;
+    $ts = strtotime((string)$value);
+    return $ts === false ? null : gmdate('Y-m-d\TH:i:s.000\Z', $ts);
+}
+
+function normValue($value)
+{
+    if (is_bool($value)) return $value ? 1 : 0;
+    if (is_array($value) || is_object($value)) {
+        return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    return $value;
+}
+
+/* ---------- Connexion à la base ---------- */
+function database(array $config): PDO
+{
+    static $pdo = null;
+    if ($pdo instanceof PDO) return $pdo;
+    $dsn = sprintf(
+        'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
+        $config['db_host'] ?? 'localhost',
+        (int)($config['db_port'] ?? 3306),
+        $config['db_name'] ?? 'foyerpulse'
+    );
+    try {
+        $pdo = new PDO($dsn, $config['db_user'] ?? '', $config['db_pass'] ?? '', [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+    } catch (PDOException $e) {
+        error_log('FoyerPulse — connexion MariaDB : ' . $e->getMessage());
+        fail('Connexion à la base de données impossible. Vérifie backend/config.php.', 500);
+    }
+    return $pdo;
+}
+
+function rows(PDO $pdo, string $sql, array $params = []): array
+{
+    $statement = $pdo->prepare($sql);
+    $statement->execute($params);
+    return $statement->fetchAll();
+}
+
+function one(PDO $pdo, string $sql, array $params = []): ?array
+{
+    $statement = $pdo->prepare($sql);
+    $statement->execute($params);
+    $row = $statement->fetch();
+    return $row === false ? null : $row;
+}
+
+function execSql(PDO $pdo, string $sql, array $params = []): void
+{
+    $pdo->prepare($sql)->execute($params);
+}
+
+/* ---------- Session ---------- */
+session_name('foyerpulse_sid');
+$cookieSecure = $config['cookie_secure'] ?? null;
+session_set_cookie_params([
+    'lifetime' => 60 * 60 * 24 * 30,
+    'path' => '/',
+    'httponly' => true,
+    'samesite' => $config['cookie_samesite'] ?? 'Lax',
+    'secure' => $cookieSecure === null
+        ? (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        : (bool)$cookieSecure,
+]);
+session_start();
+
+function currentUser(PDO $pdo): ?array
+{
+    $id = $_SESSION['foyerpulse_user'] ?? null;
+    if (!$id) return null;
+    return one($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
+}
+
+function safeUser(array $user): array
+{
+    unset($user['password_hash']);
+    return $user;
+}
+
+function isStaff(?array $user): bool
+{
+    return $user !== null && in_array($user['role'], ['bureau', 'admin', 'vendeur', 'proprietaire'], true);
+}
+
+function isManager(?array $user): bool
+{
+    return $user !== null && in_array($user['role'], ['bureau', 'admin', 'proprietaire'], true);
+}
+
+function isOwner(?array $user): bool
+{
+    return $user !== null && $user['role'] === 'proprietaire';
+}
+
+/* ---------- Correspondance entre les champs du site et les colonnes MariaDB ---------- */
+const MAPS = [
+    'users' => [
+        'id' => 'id', 'firstName' => 'first_name', 'lastName' => 'last_name',
+        'email' => 'email', 'passwordHash' => 'password_hash', 'role' => 'role',
+        'classe' => 'classe', 'createdAt' => 'created_at',
+    ],
+    'products' => [
+        'id' => 'id', 'name' => 'name', 'description' => 'description', 'price' => 'price',
+        'stock' => 'stock', 'category' => 'category', 'emoji' => 'emoji',
+        'gradient' => 'gradient', 'active' => 'active',
+    ],
+    'orders' => [
+        'id' => 'id', 'ref' => 'ref', 'user_id' => 'user_id', 'items' => 'items_json',
+        'total' => 'total', 'status' => 'status', 'createdAt' => 'created_at',
+        'updatedAt' => 'updated_at',
+    ],
+    'activities' => [
+        'id' => 'id', 'title' => 'title', 'description' => 'description', 'date' => 'date',
+        'endDate' => 'end_date', 'location' => 'location', 'capacity' => 'capacity',
+        'price' => 'price', 'emoji' => 'emoji', 'gradient' => 'gradient', 'published' => 'published',
+    ],
+    'registrations' => [
+        'id' => 'id', 'activityId' => 'activity_id', 'userId' => 'user_id', 'createdAt' => 'created_at',
+    ],
+    'memberships' => [
+        'id' => 'id', 'userId' => 'user_id', 'name' => 'name', 'classe' => 'classe',
+        'status' => 'status', 'number' => 'number', 'requestedAt' => 'requested_at',
+        'decidedAt' => 'decided_at', 'decidedBy' => 'decided_by',
+    ],
+    'news' => [
+        'id' => 'id', 'title' => 'title', 'excerpt' => 'excerpt', 'body' => 'body',
+        'tag' => 'tag', 'emoji' => 'emoji', 'gradient' => 'gradient', 'date' => 'date',
+        'author' => 'author', 'featured' => 'featured',
+    ],
+    'budget' => [
+        'id' => 'id', 'type' => 'type', 'label' => 'label', 'amount' => 'amount',
+        'date' => 'date', 'category' => 'category',
+    ],
+];
+
+const TABLES = [
+    'users' => 'users', 'products' => 'products', 'orders' => 'orders',
+    'activities' => 'activities', 'registrations' => 'registrations',
+    'memberships' => 'memberships', 'news' => 'news', 'budget' => 'budget',
+];
+
+const DATE_FIELDS = [
+    'users' => ['createdAt'], 'orders' => ['createdAt', 'updatedAt'],
+    'activities' => ['date', 'endDate'], 'registrations' => ['createdAt'],
+    'memberships' => ['requestedAt', 'decidedAt'], 'news' => ['date'], 'budget' => ['date'],
+];
+
+function upsert(PDO $pdo, string $collection, array $data, array $allowed): void
+{
+    $map = MAPS[$collection];
+    $table = TABLES[$collection];
+    $columns = [];
+    $placeholders = [];
+    $params = [];
+    $updates = [];
+
+    foreach ($allowed as $field) {
+        if (!array_key_exists($field, $data) || !isset($map[$field])) continue;
+        $column = $map[$field];
+        $columns[] = $column;
+        $key = ':' . $field;
+        $placeholders[] = $key;
+        $value = $data[$field];
+        if (in_array($field, DATE_FIELDS[$collection] ?? [], true)) {
+            $value = toDbDate($value, null);
+        }
+        $params[$key] = normValue($value);
+        if ($column !== 'id') $updates[] = $column . ' = ' . $key;
+    }
+
+    if (!$columns) return;
+    $sql = 'INSERT INTO ' . $table . ' (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')';
+    if ($updates) $sql .= ' ON DUPLICATE KEY UPDATE ' . implode(', ', $updates);
+    execSql($pdo, $sql, $params);
+}
+
+function deleteRow(PDO $pdo, string $collection, string $id): void
+{
+    execSql($pdo, 'DELETE FROM ' . TABLES[$collection] . ' WHERE id = ?', [$id]);
+}
+
+function rowExists(PDO $pdo, string $collection, string $id): bool
+{
+    return one($pdo, 'SELECT id FROM ' . TABLES[$collection] . ' WHERE id = ?', [$id]) !== null;
+}
+
+/* ---------- Lecture complète pour l'interface ---------- */
+function readCollection(PDO $pdo, string $collection, ?string $where = null, array $params = []): array
+{
+    $sql = 'SELECT * FROM ' . TABLES[$collection];
+    if ($where) $sql .= ' WHERE ' . $where;
+    $out = [];
+    foreach (rows($pdo, $sql, $params) as $row) {
+        $out[] = formatRow($collection, $row);
+    }
+    return $out;
+}
+
+function formatRow(string $collection, array $row): array
+{
+    $map = MAPS[$collection];
+    $out = [];
+    foreach ($map as $field => $column) {
+        if (!array_key_exists($column, $row)) continue;
+        $value = $row[$column];
+        if (in_array($field, DATE_FIELDS[$collection] ?? [], true)) {
+            $value = toIso($value);
+        } elseif (in_array($field, ['active', 'published', 'featured'], true)) {
+            $value = (bool)$value;
+        } elseif (in_array($field, ['price', 'total', 'amount'], true)) {
+            $value = (float)$value;
+        } elseif (in_array($field, ['stock', 'capacity'], true)) {
+            $value = (int)$value;
+        }
+        // Les articles d'une commande sont stockés en JSON dans MariaDB,
+        // mais l'interface les attend sous forme de liste.
+        if ($collection === 'orders' && $field === 'items') {
+            $decoded = json_decode((string)$value, true);
+            $value = is_array($decoded) ? $decoded : [];
+        }
+        $out[$field] = $value;
+    }
+    return $out;
+}
+
+function bootstrap(PDO $pdo): array
+{
+    $user = currentUser($pdo);
+    $staff = isStaff($user);
+    $uid = $user['id'] ?? '';
+
+    $db = [
+        'version' => 2,
+        'users' => $staff ? array_map('safeUser', readCollection($pdo, 'users')) : [],
+        'products' => readCollection($pdo, 'products', $staff ? null : 'active = 1'),
+        'activities' => readCollection($pdo, 'activities', $staff ? null : 'published = 1'),
+        'registrations' => readCollection($pdo, 'registrations'),
+        'memberships' => $staff
+            ? readCollection($pdo, 'memberships')
+            : readCollection($pdo, 'memberships', 'user_id = ?', [$uid]),
+        'orders' => $staff
+            ? readCollection($pdo, 'orders')
+            : readCollection($pdo, 'orders', 'user_id = ?', [$uid]),
+        'news' => readCollection($pdo, 'news'),
+        'budget' => $staff ? readCollection($pdo, 'budget') : [],
+        'createdAt' => gmdate('Y-m-d\TH:i:s.000\Z'),
+    ];
+
+    $installed = (int)one($pdo, 'SELECT COUNT(*) AS n FROM users')['n'] > 0;
+
+    return [
+        'ok' => true,
+        'installed' => $installed,
+        'sessionUserId' => $uid ?: null,
+        'user' => $user ? safeUser($user) : null,
+        'db' => $db,
+    ];
+}
+
+/* ---------- Actions ---------- */
+$action = $_GET['action'] ?? (requestBody()['action'] ?? 'bootstrap');
+
+try {
+    $pdo = database($config);
+
+    switch ($action) {
+        case 'bootstrap':
+            respond(bootstrap($pdo));
+
+        case 'login': {
+            $body = requestBody();
+            $email = mb_strtolower(text($body['email'] ?? ''), 'UTF-8');
+            $password = (string)($body['password'] ?? '');
+            if ($email === '' || $password === '') fail('Renseigne ton adresse e-mail et ton mot de passe.');
+            $user = one($pdo, 'SELECT * FROM users WHERE LOWER(email) = ?', [$email]);
+            if (!$user || !password_verify($password, $user['password_hash'])) {
+                fail('Adresse e-mail ou mot de passe incorrect.');
+            }
+            $_SESSION['foyerpulse_user'] = $user['id'];
+            respond(['ok' => true, 'user' => safeUser($user)] + bootstrap($pdo));
+        }
+
+        case 'register': {
+            $body = requestBody();
+            $email = mb_strtolower(text($body['email'] ?? ''), 'UTF-8');
+            $first = text($body['firstName'] ?? '', 120);
+            $last = text($body['lastName'] ?? '', 120);
+            $classe = text($body['classe'] ?? '', 60);
+            $password = (string)($body['password'] ?? '');
+            if ($first === '' || $last === '') fail('Indique ton prénom et ton nom.');
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Cette adresse e-mail ne semble pas valide.');
+            if (mb_strlen($password) < 6) fail('Choisis un mot de passe de 6 caractères minimum.');
+            if (one($pdo, 'SELECT id FROM users WHERE LOWER(email) = ?', [$email])) {
+                fail('Un compte existe déjà avec cette adresse e-mail.');
+            }
+            $id = text($body['id'] ?? '', 64) ?: 'u_' . bin2hex(random_bytes(8));
+            $allowedClasses = [
+                'Seconde 1', 'Seconde 2', 'Seconde 3', 'Seconde 4', 'Seconde 5', 'Seconde 6',
+                'Première 1', 'Première 2', 'Première 3', 'Première 4', 'Première 5', 'Première 6', 'Première ST2S',
+                'Terminale 1', 'Terminale 2', 'Terminale 3', 'Terminale 4', 'Terminale 5', 'Terminale 6', 'Terminale ST2S',
+            ];
+            if (!in_array($classe, $allowedClasses, true)) $classe = '';
+            if ($classe === '') fail('Choisis une classe dans la liste proposée.');
+            execSql($pdo,
+                'INSERT INTO users (id, first_name, last_name, email, password_hash, role, classe, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [$id, $first, $last, $email, password_hash($password, PASSWORD_DEFAULT), 'eleve', $classe, date('Y-m-d H:i:s')]
+            );
+            $_SESSION['foyerpulse_user'] = $id;
+            $user = one($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
+            respond(['ok' => true, 'user' => safeUser($user)] + bootstrap($pdo));
+        }
+
+        case 'setup': {
+            if ((int)one($pdo, 'SELECT COUNT(*) AS n FROM users')['n'] > 0) {
+                fail('Le site est déjà installé.');
+            }
+            $body = requestBody();
+            $email = mb_strtolower(text($body['email'] ?? ''), 'UTF-8');
+            $first = text($body['firstName'] ?? '', 120);
+            $last = text($body['lastName'] ?? '', 120);
+            $password = (string)($body['password'] ?? '');
+            if ($first === '' || $last === '') fail('Indique ton prénom et ton nom.');
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Cette adresse e-mail ne semble pas valide.');
+            if (mb_strlen($password) < 6) fail('Choisis un mot de passe de 6 caractères minimum.');
+            $id = text($body['id'] ?? '', 64) ?: 'u_' . bin2hex(random_bytes(8));
+            execSql($pdo,
+                'INSERT INTO users (id, first_name, last_name, email, password_hash, role, classe, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [$id, $first, $last, $email, password_hash($password, PASSWORD_DEFAULT), 'proprietaire', 'Direction', date('Y-m-d H:i:s')]
+            );
+            $_SESSION['foyerpulse_user'] = $id;
+            $user = one($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
+            respond(['ok' => true, 'user' => safeUser($user)] + bootstrap($pdo));
+        }
+
+        case 'logout':
+            unset($_SESSION['foyerpulse_user']);
+            respond(['ok' => true]);
+
+        case 'create_user': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée à l’équipe du foyer.', 403);
+            $body = requestBody();
+            $email = mb_strtolower(text($body['email'] ?? ''), 'UTF-8');
+            $first = text($body['firstName'] ?? '', 120);
+            $last = text($body['lastName'] ?? '', 120);
+            $classe = text($body['classe'] ?? '', 60);
+            $password = (string)($body['password'] ?? '');
+            $role = text($body['role'] ?? 'eleve', 30);
+            $allowedRoles = isOwner($user)
+                ? ['eleve', 'bureau', 'admin', 'vendeur']
+                : ['eleve', 'admin', 'vendeur'];
+            $allowedClasses = [
+                'Seconde 1', 'Seconde 2', 'Seconde 3', 'Seconde 4', 'Seconde 5', 'Seconde 6',
+                'Première 1', 'Première 2', 'Première 3', 'Première 4', 'Première 5', 'Première 6', 'Première ST2S',
+                'Terminale 1', 'Terminale 2', 'Terminale 3', 'Terminale 4', 'Terminale 5', 'Terminale 6', 'Terminale ST2S',
+            ];
+            if ($first === '' || $last === '') fail('Indique le prénom et le nom.');
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Cette adresse e-mail ne semble pas valide.');
+            if (mb_strlen($password) < 6) fail('Choisis un mot de passe de 6 caractères minimum.');
+            if (!in_array($classe, $allowedClasses, true)) fail('Choisis une classe dans la liste proposée.');
+            if (!in_array($role, $allowedRoles, true)) fail('Ce rôle ne peut pas être attribué ici.', 403);
+            if (one($pdo, 'SELECT id FROM users WHERE LOWER(email) = ?', [$email])) {
+                fail('Un compte existe déjà avec cette adresse e-mail.');
+            }
+            $id = text($body['id'] ?? '', 64) ?: 'u_' . bin2hex(random_bytes(8));
+            execSql($pdo,
+                'INSERT INTO users (id, first_name, last_name, email, password_hash, role, classe, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [$id, $first, $last, $email, password_hash($password, PASSWORD_DEFAULT), $role, $classe, date('Y-m-d H:i:s')]
+            );
+            $created = one($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
+            respond(['ok' => true, 'user' => safeUser($created)] + bootstrap($pdo));
+        }
+
+        case 'reset': {
+            $user = currentUser($pdo);
+            if (!isOwner($user)) fail('Seul le propriétaire peut réinitialiser le site.', 403);
+            foreach (['orders', 'registrations', 'memberships', 'products', 'activities', 'news', 'budget', 'users'] as $table) {
+                execSql($pdo, 'DELETE FROM ' . $table);
+            }
+            unset($_SESSION['foyerpulse_user']);
+            respond(['ok' => true]);
+        }
+
+        case 'sync': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi avant d’enregistrer des données.', 401);
+            $body = requestBody();
+            $ops = $body['ops'] ?? [];
+            if (!is_array($ops)) fail('Format de synchronisation invalide.');
+
+            $role = $user['role'];
+            $staff = isStaff($user);
+            $manager = isManager($user);
+            $owner = isOwner($user);
+            $applied = 0;
+
+            foreach ($ops as $op) {
+                if (!is_array($op)) continue;
+                $collection = (string)($op['c'] ?? '');
+                $id = text($op['id'] ?? '', 64);
+                if ($id === '' || !isset(MAPS[$collection])) continue;
+                $data = is_array($op['data'] ?? null) ? $op['data'] : [];
+                $remove = !empty($op['delete']);
+                $exists = rowExists($pdo, $collection, $id);
+
+                /* Les élèves ne peuvent écrire que leurs propres données. */
+                if ($collection === 'users') {
+                    if ($remove) fail('Les comptes ne peuvent pas être supprimés ici.', 403);
+                    if ($id === $user['id']) {
+                        // Profil personnel : jamais le mot de passe ni le rôle.
+                        $allowed = ['id', 'firstName', 'lastName', 'email', 'classe'];
+                        $data['email'] = mb_strtolower(text($data['email'] ?? '', 255), 'UTF-8');
+                        if (one($pdo, 'SELECT id FROM users WHERE LOWER(email) = ? AND id <> ?', [$data['email'], $id])) {
+                            fail('Cette adresse e-mail est déjà utilisée par un autre compte.');
+                        }
+                        upsert($pdo, 'users', $data, $allowed);
+                        $applied++;
+                    } elseif ($owner && $exists) {
+                        // Seul le propriétaire change le rôle d'un autre membre.
+                        upsert($pdo, 'users', ['id' => $id, 'role' => $data['role'] ?? $user['role']], ['id', 'role']);
+                        $applied++;
+                    }
+                    continue;
+                }
+
+                if ($collection === 'products') {
+                    if (!$staff) continue; // Le stock est décrémenté par la commande ci-dessous.
+                    if ($remove) deleteRow($pdo, $collection, $id);
+                    else upsert($pdo, $collection, $data, array_keys(MAPS[$collection]));
+                    $applied++;
+                    continue;
+                }
+
+                if ($collection === 'orders') {
+                    if ($role === 'eleve') {
+                        if ($remove || $exists) fail('Tu ne peux ni modifier ni supprimer une commande.', 403);
+                        // Prix, noms et stock sont revérifiés côté serveur : le navigateur
+                        // ne décide ni du montant ni de la disponibilité.
+                        $items = $data['items'] ?? [];
+                        if (is_string($items)) $items = json_decode($items, true) ?: [];
+                        if (!is_array($items)) fail('Format de commande invalide.');
+                        $trustedItems = [];
+                        $total = 0.0;
+                        foreach ($items as $item) {
+                            if (!is_array($item)) continue;
+                            $productId = text($item['productId'] ?? '', 64);
+                            $qty = max(0, (int)($item['qty'] ?? 0));
+                            if ($productId === '' || $qty === 0) continue;
+                            $product = one($pdo, 'SELECT name, price, stock, emoji, active FROM products WHERE id = ?', [$productId]);
+                            if (!$product || !(int)$product['active'] || (int)$product['stock'] < $qty) {
+                                fail('Un produit de ta commande n’est plus disponible.');
+                            }
+                            $price = (float)$product['price'];
+                            $trustedItems[] = [
+                                'productId' => $productId,
+                                'name' => $product['name'],
+                                'price' => $price,
+                                'qty' => $qty,
+                                'emoji' => $product['emoji'],
+                            ];
+                            $total += $price * $qty;
+                        }
+                        if (!$trustedItems) fail('Ton panier est vide.');
+                        $data['items'] = $trustedItems;
+                        $data['total'] = round($total, 2);
+                        $data['ref'] = text($data['ref'] ?? '', 30) ?: ('FP-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2))));
+                        $data['user_id'] = $user['id'];
+                        $data['userId'] = $user['id'];
+                        $data['status'] = 'en_attente';
+                        $data['createdAt'] = $data['createdAt'] ?? date('c');
+                        $data['updatedAt'] = $data['updatedAt'] ?? $data['createdAt'];
+                        upsert($pdo, 'orders', $data, array_keys(MAPS['orders']));
+                        // Décrémente le stock en toute sécurité, côté serveur.
+                        foreach ($trustedItems as $item) {
+                            execSql($pdo, 'UPDATE products SET stock = GREATEST(0, stock - ?) WHERE id = ?', [$item['qty'], $item['productId']]);
+                        }
+                        $applied++;
+                    } else {
+                        if ($remove) fail('Les commandes ne sont pas supprimées.', 403);
+                        upsert($pdo, 'orders', ['id' => $id, 'status' => $data['status'] ?? 'en_attente', 'updatedAt' => $data['updatedAt'] ?? date('c')], ['id', 'status', 'updatedAt']);
+                        $applied++;
+                    }
+                    continue;
+                }
+
+                if ($collection === 'registrations') {
+                    $ownerId = $data['userId'] ?? ($exists ? one($pdo, 'SELECT user_id FROM registrations WHERE id = ?', [$id])['user_id'] ?? '' : '');
+                    if (!$manager && $ownerId !== $user['id']) fail('Tu ne peux gérer que tes propres inscriptions.', 403);
+                    if (!$manager && !empty($data['status'])) fail('Statut d’inscription non autorisé.', 403);
+                    if (!$remove && !$exists) {
+                        $activityId = text($data['activityId'] ?? '', 64);
+                        $activity = one($pdo, 'SELECT capacity, published FROM activities WHERE id = ?', [$activityId]);
+                        if (!$activity || !(int)$activity['published']) fail('Cette activité est introuvable.');
+                        $capacity = (int)$activity['capacity'];
+                        if ($capacity > 0) {
+                            $taken = (int)one($pdo, 'SELECT COUNT(*) AS n FROM registrations WHERE activity_id = ?', [$activityId])['n'];
+                            if ($taken >= $capacity) fail('Cette activité est complète.');
+                        }
+                    }
+                    if ($remove) deleteRow($pdo, $collection, $id);
+                    else upsert($pdo, $collection, $data, array_keys(MAPS[$collection]));
+                    $applied++;
+                    continue;
+                }
+
+                if ($collection === 'memberships') {
+                    $ownerId = $data['userId'] ?? ($exists ? one($pdo, 'SELECT user_id FROM memberships WHERE id = ?', [$id])['user_id'] ?? '' : '');
+                    if (!$manager && $ownerId !== $user['id']) fail('Tu ne peux gérer que ta propre adhésion.', 403);
+                    if (!$manager) {
+                        $status = $data['status'] ?? 'en_attente';
+                        if (!in_array($status, ['en_attente', 'annulee'], true)) fail('Statut d’adhésion non autorisé.', 403);
+                        // Un élève ne peut ni se donner un numéro de carte, ni décider à la place du Bureau.
+                        $data['userId'] = $user['id'];
+                        unset($data['number'], $data['decidedBy']);
+                    }
+                    if ($remove) deleteRow($pdo, $collection, $id);
+                    else upsert($pdo, $collection, $data, array_keys(MAPS[$collection]));
+                    $applied++;
+                    continue;
+                }
+
+                if (in_array($collection, ['activities', 'news', 'budget'], true)) {
+                    if (!$manager) fail('Cette rubrique est réservée au Bureau.', 403);
+                    if ($remove) deleteRow($pdo, $collection, $id);
+                    else upsert($pdo, $collection, $data, array_keys(MAPS[$collection]));
+                    $applied++;
+                    continue;
+                }
+            }
+
+            respond(['ok' => true, 'applied' => $applied]);
+        }
+
+        default:
+            fail('Action inconnue : ' . text($action, 60), 404);
+    }
+} catch (PDOException $e) {
+    error_log('FoyerPulse — base de données : ' . $e->getMessage());
+    fail('Erreur de base de données. Vérifie les journaux du serveur.', 500);
+} catch (Throwable $e) {
+    error_log('FoyerPulse — serveur : ' . $e->getMessage());
+    fail('Erreur du serveur. Réessaie dans un instant.', 500);
+}

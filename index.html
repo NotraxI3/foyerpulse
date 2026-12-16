@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <script>
+      // Retrouve la racine du site depuis n'importe quelle page, y compris les
+      // adresses directes comme /boutique/ ou /actualites/une-actualite.
+      (function () {
+        var routes = ['boutique', 'activites', 'carte-membre', 'actualites', 'connexion', 'inscription', 'compte', 'bureau'];
+        var parts = window.location.pathname.split('/').filter(Boolean);
+        var firstRoute = -1;
+        for (var i = 0; i < parts.length; i += 1) {
+          if (routes.indexOf(parts[i]) !== -1) { firstRoute = i; break; }
+        }
+        var keep = firstRoute === -1 ? parts.length : firstRoute;
+        var prefix = '/' + parts.slice(0, keep).join('/') + (keep ? '/' : '');
+        var base = document.createElement('base');
+        base.href = window.location.origin + prefix;
+        document.head.appendChild(base);
+      })();
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#a6402f" />
+    <meta
+      name="description"
+      content="FoyerPulse — le foyer du lycée Saint-Michel : boutique, activités, carte de membre et actualités."
+    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23a6402f'/%3E%3Cpath d='M12 34h10l5-12 8 22 5-10h12' fill='none' stroke='%23e9b949' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap"
+      rel="stylesheet"
+    />
+    <title>FoyerPulse — Le foyer du lycée Saint-Michel</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
