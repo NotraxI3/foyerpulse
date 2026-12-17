@@ -52,6 +52,10 @@ export function AppProvider({ children }) {
   const [installedAt, setInstalledAt] = useState(() => {
     try { return localStorage.getItem('foyerpulse.installedAt') || null; } catch { return null; }
   });
+  // null = on ne sait pas encore (chargement / serveur pas encore joint).
+  // Important : en mode serveur, un visiteur non connecté reçoit une base sans
+  // liste d'utilisateurs, donc "db.users vide" ne veut PAS dire "site non installé".
+  const [installed, setInstalled] = useState(null);
 
   const currentUser = useMemo(
     () => db.users.find((user) => user.id === sessionId) || null,
@@ -156,6 +160,7 @@ export function AppProvider({ children }) {
     }
     if (data && 'sessionUserId' in data) setSessionIdState(data.sessionUserId || null);
     if (data?.sessionToken) setSessionToken(data.sessionToken);
+    if (data && typeof data.installed === 'boolean') setInstalled(data.installed);
     if (data?.installedAt) {
       setInstalledAt(data.installedAt);
       try { localStorage.setItem('foyerpulse.installedAt', data.installedAt); } catch {}
@@ -209,7 +214,11 @@ export function AppProvider({ children }) {
       const config = await loadApiConfig();
       if (!alive) return;
       if (!config.apiUrl || !hasApi()) {
-        if (alive && !connectedOnceRef.current) setModeSafe('local');
+        // Mode local (aperçu) : le navigateur est la seule source de vérité.
+        if (alive && !connectedOnceRef.current) {
+          setInstalled(dbRef.current.users.length > 0);
+          setModeSafe('local');
+        }
         return;
       }
 
@@ -246,6 +255,8 @@ export function AppProvider({ children }) {
             }
             serverErrorRef.current = '';
             setServerError('');
+            // Pas de PHP (aperçu statique) : on retombe sur le mode local.
+            setInstalled(dbRef.current.users.length > 0);
             setModeSafe('local');
             return;
           }
@@ -271,6 +282,7 @@ export function AppProvider({ children }) {
             'info',
             'Mode local'
           );
+          setInstalled(dbRef.current.users.length > 0);
           setModeSafe('local');
           scheduleReconnect();
           return;
@@ -380,7 +392,7 @@ export function AppProvider({ children }) {
 
   // Première ouverture d'un site neuf : crée le compte propriétaire.
   const setupOwner = useCallback(async ({ firstName, lastName, email, password }) => {
-    if (dbRef.current.users.length) {
+    if (installed === true || dbRef.current.users.length) {
       return { ok: false, error: 'Le site est déjà installé.' };
     }
     const cleanEmail = String(email || '').trim().toLowerCase();
@@ -424,6 +436,7 @@ export function AppProvider({ children }) {
     };
     commit((current) => ({ ...current, users: [user, ...current.users] }));
     setInstalledAt(now);
+    setInstalled(true);
     try { localStorage.setItem('foyerpulse.installedAt', now); } catch {}
     setSessionIdState(user.id);
     return { ok: true, user };
@@ -965,6 +978,7 @@ export function AppProvider({ children }) {
     setCartSafe([]);
     setCartOpen(false);
     setInstalledAt(null);
+    setInstalled(false);
     try { localStorage.removeItem('foyerpulse.installedAt'); } catch {}
     return { ok: true };
   }, [setCartSafe]);
@@ -999,6 +1013,7 @@ export function AppProvider({ children }) {
     isOwner,
     mode,
     serverError,
+    installed,
     installedAt,
     cart,
     cartItems,

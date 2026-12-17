@@ -60,10 +60,34 @@ function RequireStaff() {
 }
 
 export default function App() {
-  const { db } = useApp();
+  const { installed, mode, serverError } = useApp();
+
+  // On attend la réponse du serveur avant de décider : sinon un visiteur sur
+  // un site déjà installé (qui ne reçoit pas la liste des comptes) verrait
+  // l'écran d'installation par erreur.
+  if (mode === 'loading' || (installed === null && mode !== 'api_error')) {
+    return (
+      <div className="app-loading" aria-live="polite">
+        <p>Chargement…</p>
+        <ToastStack />
+      </div>
+    );
+  }
+
+  // Serveur joignable mais base mal configurée : on affiche le message clair.
+  if (mode === 'api_error' && installed === null) {
+    return (
+      <div className="app-loading" aria-live="polite">
+        <p style={{ maxWidth: 520, textAlign: 'center' }}>
+          {serverError || 'Le site ne peut pas se connecter à la base de données pour le moment.'}
+        </p>
+        <ToastStack />
+      </div>
+    );
+  }
 
   // Site neuf : la première ouverture sert uniquement l'installation.
-  if (!db.users.length) {
+  if (installed === false) {
     return (
       <>
         <Setup />
