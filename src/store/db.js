@@ -2,6 +2,8 @@ import { createEmptyDatabase } from '../data/seed.js';
 
 export const DB_KEY = 'foyerpulse.database.v2';
 export const SESSION_KEY = 'foyerpulse.session.v1';
+// Jeton de session serveur : garde la connexion active si le cookie n'est pas renvoyé.
+export const TOKEN_KEY = 'foyerpulse.sessionToken.v1';
 export const CART_KEY = 'foyerpulse.cart.v1';
 export const NAV_KEY = 'foyerpulse.admin.nav.v1';
 

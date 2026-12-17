@@ -24,16 +24,20 @@ Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + M
 5. Dans `public/config.json` (avant la compilation) ou `dist/config.json` (après), indique l'adresse de l'API :
    - site et API sur le même domaine : `{ "apiUrl": "/backend/api.php" }`
    - site installé dans un sous-dossier : `{ "apiUrl": "backend/api.php" }` (chemin relatif)
-   - API sur un autre domaine : `{ "apiUrl": "https://exemple.fr/backend/api.php" }` et passe `cookie_samesite` à `None` dans `backend/config.php` (avec HTTPS).
-6. **Vérifie la connexion** en ouvrant `https://ton-domaine/backend/status.php` dans le navigateur. Cette page indique précisément ce qui manque (mot de passe, base absente, tables non importées, extension PHP manquante). Quand tout est vert, ouvre la page d'accueil du site.
+   - API sur un autre domaine : `{ "apiUrl": "https://exemple.fr/backend/api.php" }` (le site envoie un jeton de session, donc la connexion tient même entre domaines).
+6. **Vérifie la connexion** en ouvrant `https://ton-domaine/backend/status.php` dans le navigateur. Cette page indique précisément ce qui manque (mot de passe, base absente, tables non importées, extension PHP manquante) et confirme la date de première installation. Quand tout est vert, ouvre la page d'accueil du site.
 
 Le site appelle alors l'API PHP, qui enregistre les comptes, commandes, inscriptions, adhésions, actualités et budget dans MariaDB. Les mots de passe sont hachés côté serveur, les prix et les stocks sont revérifiés côté serveur, et les droits sont vérifiés selon le rôle. Si l'API est absente ou injoignable, le site repasse automatiquement en mode local pour rester utilisable. Si le serveur PHP répond avec une erreur de base, le site affiche le message exact au lieu de masquer le problème : corrige `backend/config.php` puis recharge la page.
+
+**Rester connecté :** après l'installation, l'inscription ou la connexion, le serveur renvoie un jeton de session que le site renvoie à chaque appel. La connexion reste donc valable quand on change de page, qu'on recharge, ou quand le cookie n'est pas transmis (site et API sur deux domaines). Le site essaie aussi plusieurs fois si le réseau coupe brièvement et ne retombe pas en mode local après avoir rejoint la base. Revenir sur l'onglet après une absence relit la base et rafraîchit la session.
+
+**Date de première installation :** le serveur enregistre la date de la toute première installation dans la table `site_meta` (créée par `backend/schema.sql`). Elle est visible dans l’espace Bureau et sur `backend/status.php`. Si tu mets à jour un site déjà installé sans cette table, réimporte simplement le nouveau `schema.sql` (ou crée la table) : aucune donnée existante n’est supprimée, et la date sera déduite automatiquement du premier compte.
 
 ## Première utilisation
 
 1. Ouvre le site : la page d’installation s’affiche (base vide).
 2. Crée le compte **propriétaire**.
-3. Depuis l’espace Bureau, ajoute les produits, activités et actualités, puis crée les comptes du Bureau si besoin.
+3. Depuis l’espace Bureau, ajoute les produits, activités et actualités, puis crée les comptes du Bureau si besoin. La date de première installation est enregistrée automatiquement et affichée dans le Bureau.
 4. Les élèves créent leur compte depuis la page « Inscription ».
 
 ## Lancer sans serveur PHP (aperçu local)

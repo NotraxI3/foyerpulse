@@ -462,6 +462,7 @@ export default function Admin() {
     db,
     currentUser,
     isOwner,
+    installedAt,
     updateOrderStatus,
     saveProduct,
     deleteProduct,
@@ -731,6 +732,14 @@ export default function Admin() {
           </div>
         }
       />
+
+      <div className="container">
+        <div className="admin-install-note">
+          <span className="admin-install-note__label">Première installation du site</span>
+          <strong>{installedAt ? formatDateTime(installedAt) : 'Date en cours d’enregistrement'}</strong>
+          <span className="admin-install-note__text">Cette date est mémorisée pour confirmer que le site est bien installé.</span>
+        </div>
+      </div>
 
       <div className="container admin-layout">
         <aside className={`admin-nav ${navCollapsed ? 'admin-nav--collapsed' : ''}`} aria-label="Sections de l’espace Bureau">

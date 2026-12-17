@@ -69,8 +69,19 @@ if ($pdo instanceof PDO) {
         }
     }
     addCheck('Tables du site', count($missing) === 0, count($missing) === 0
-        ? 'Les 8 tables sont présentes.'
+        ? 'Les tables principales sont présentes.'
         : 'Tables manquantes : ' . implode(', ', $missing) . '. Importe backend/schema.sql dans ta base.', $allOk);
+
+    try {
+        $pdo->query('SELECT 1 FROM site_meta LIMIT 1');
+        $installed = $pdo->query("SELECT meta_value FROM site_meta WHERE meta_key = 'installed_at' LIMIT 1")->fetch();
+        $detail = $installed && !empty($installed['meta_value'])
+            ? 'Date de première installation enregistrée : ' . $installed['meta_value'] . '.'
+            : "La table est prête. La date sera enregistrée lors de la première installation du site.";
+        addCheck("Date d'installation", true, $detail, $allOk);
+    } catch (PDOException $e) {
+        addCheck("Date d'installation", false, "La table site_meta est absente. Le site fonctionne, mais la date de première installation ne sera pas enregistrée. Réimporte backend/schema.sql (ou exécute la commande indiquée dans le README).", $allOk);
+    }
 
     if (count($missing) === 0) {
         try {

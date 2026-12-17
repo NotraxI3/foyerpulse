@@ -25,7 +25,7 @@ if (in_array('*', $allowedOrigins, true)) {
     header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
 }
-header('Access-Control-Allow-Headers: Content-Type');
+header('Access-Control-Allow-Headers: Content-Type, X-FoyerPulse-Session');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
     http_response_code(204);
@@ -158,15 +158,38 @@ function execSql(PDO $pdo, string $sql, array $params = []): void
 /* ---------- Session ---------- */
 session_name('foyerpulse_sid');
 $cookieSecure = $config['cookie_secure'] ?? null;
+$cookieSameSite = $config['cookie_samesite'] ?? 'Lax';
+
+// Si l'API est sur un autre domaine que le site, les navigateurs refusent
+// souvent le cookie (SameSite). Le site envoie alors le jeton reçu à la
+// connexion : on reprend exactement cette session, sur toutes les pages.
+$requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($requestOrigin !== '') {
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $localOrigin = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? '');
+    if (strcasecmp(rtrim($requestOrigin, '/'), rtrim($localOrigin, '/')) !== 0) {
+        $cookieSameSite = 'None';
+        if ($cookieSecure === null) $cookieSecure = true;
+    }
+}
 session_set_cookie_params([
     'lifetime' => 60 * 60 * 24 * 30,
     'path' => '/',
     'httponly' => true,
-    'samesite' => $config['cookie_samesite'] ?? 'Lax',
+    'samesite' => $cookieSameSite,
     'secure' => $cookieSecure === null
         ? (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         : (bool)$cookieSecure,
 ]);
+
+$sessionToken = (string)($_SERVER['HTTP_X_FOYERPULSE_SESSION'] ?? '');
+if ($sessionToken === '') {
+    $bodyForSession = requestBody();
+    $sessionToken = (string)($bodyForSession['sessionToken'] ?? '');
+}
+if ($sessionToken !== '' && preg_match('/^[a-zA-Z0-9,\-]{1,80}$/', $sessionToken)) {
+    session_id($sessionToken);
+}
 session_start();
 
 function currentUser(PDO $pdo): ?array
@@ -328,6 +351,45 @@ function formatRow(string $collection, array $row): array
     return $out;
 }
 
+function getMeta(PDO $pdo, string $key): ?string
+{
+    try {
+        $row = one($pdo, 'SELECT meta_value FROM site_meta WHERE meta_key = ?', [$key]);
+        return $row ? (string)$row['meta_value'] : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function setMeta(PDO $pdo, string $key, string $value): void
+{
+    try {
+        execSql($pdo,
+            'INSERT INTO site_meta (meta_key, meta_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value)',
+            [$key, $value]
+        );
+    } catch (Throwable $e) {
+        // Table absente sur une ancienne installation : on n'empêche pas le site de fonctionner.
+    }
+}
+
+function ensureInstalledMeta(PDO $pdo): ?string
+{
+    $installedAt = getMeta($pdo, 'installed_at');
+    if ($installedAt) return $installedAt;
+    try {
+        $first = one($pdo, 'SELECT created_at FROM users ORDER BY created_at ASC LIMIT 1');
+        if ($first && !empty($first['created_at'])) {
+            $installedAt = toIso($first['created_at']) ?: gmdate('Y-m-d\TH:i:s.000\Z');
+            setMeta($pdo, 'installed_at', $installedAt);
+            return $installedAt;
+        }
+    } catch (Throwable $e) {
+        return null;
+    }
+    return null;
+}
+
 function bootstrap(PDO $pdo): array
 {
     $user = currentUser($pdo);
@@ -361,11 +423,14 @@ function bootstrap(PDO $pdo): array
     ];
 
     $installed = (int)one($pdo, 'SELECT COUNT(*) AS n FROM users')['n'] > 0;
+    $installedAt = $installed ? ensureInstalledMeta($pdo) : null;
 
     return [
         'ok' => true,
         'installed' => $installed,
+        'installedAt' => $installedAt,
         'sessionUserId' => $uid ?: null,
+        'sessionToken' => session_id(),
         'user' => $user ? safeUser($user) : null,
         'db' => $db,
     ];
@@ -438,11 +503,13 @@ try {
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Cette adresse e-mail ne semble pas valide.');
             if (mb_strlen($password) < 6) fail('Choisis un mot de passe de 6 caractères minimum.');
             $id = text($body['id'] ?? '', 64) ?: 'u_' . bin2hex(random_bytes(8));
+            $now = date('Y-m-d H:i:s');
             execSql($pdo,
                 'INSERT INTO users (id, first_name, last_name, email, password_hash, role, classe, created_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                [$id, $first, $last, $email, password_hash($password, PASSWORD_DEFAULT), 'proprietaire', 'Direction', date('Y-m-d H:i:s')]
+                [$id, $first, $last, $email, password_hash($password, PASSWORD_DEFAULT), 'proprietaire', 'Direction', $now]
             );
+            setMeta($pdo, 'installed_at', toIso($now) ?: gmdate('Y-m-d\TH:i:s.000\Z'));
             $_SESSION['foyerpulse_user'] = $id;
             $user = one($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
             respond(['ok' => true, 'user' => safeUser($user)] + bootstrap($pdo));
@@ -491,8 +558,8 @@ try {
         case 'reset': {
             $user = currentUser($pdo);
             if (!isOwner($user)) fail('Seul le propriétaire peut réinitialiser le site.', 403);
-            foreach (['orders', 'registrations', 'memberships', 'products', 'activities', 'news', 'budget', 'users'] as $table) {
-                execSql($pdo, 'DELETE FROM ' . $table);
+            foreach (['orders', 'registrations', 'memberships', 'products', 'activities', 'news', 'budget', 'users', 'site_meta'] as $table) {
+                try { execSql($pdo, 'DELETE FROM ' . $table); } catch (Throwable $e) { /* table optionnelle */ }
             }
             unset($_SESSION['foyerpulse_user']);
             respond(['ok' => true]);

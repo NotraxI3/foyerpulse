@@ -3,6 +3,8 @@
 // (données dans le navigateur) : c'est le mode utilisé par l'aperçu Craft Anything.
 // Sur ton serveur, indique l'adresse de api.php, par exemple "/backend/api.php".
 
+import { TOKEN_KEY } from './db.js';
+
 export const COLLECTIONS = [
   'users',
   'products',
@@ -16,6 +18,26 @@ export const COLLECTIONS = [
 
 let apiUrl = '';
 let apiError = '';
+
+// L'API renvoie un jeton de session lors de la première ouverture. On le
+// renvoie à chaque appel : ainsi la connexion tient même si le navigateur ne
+// transmet pas le cookie (site et API sur des domaines différents, etc.).
+let sessionToken = '';
+try {
+  sessionToken = localStorage.getItem(TOKEN_KEY) || '';
+} catch {
+  /* stockage indisponible */
+}
+
+export function setSessionToken(token) {
+  sessionToken = typeof token === 'string' ? token : '';
+  try {
+    if (sessionToken) localStorage.setItem(TOKEN_KEY, sessionToken);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* stockage indisponible */
+  }
+}
 
 function resolveApiUrl(raw, configUrl) {
   const value = String(raw || '').trim();
@@ -69,12 +91,14 @@ export function hasApi() {
 async function call(action, payload = {}) {
   if (!apiUrl) throw new Error('Aucune API configurée.');
   const separator = apiUrl.includes('?') ? '&' : '?';
+  const headers = { 'Content-Type': 'application/json' };
+  if (sessionToken) headers['X-FoyerPulse-Session'] = sessionToken;
   let response;
   try {
     response = await fetch(`${apiUrl}${separator}action=${encodeURIComponent(action)}`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
   } catch (networkError) {
@@ -104,6 +128,9 @@ async function call(action, payload = {}) {
     err.kind = 'server';
     throw err;
   }
+  if (typeof data?.sessionToken === 'string' && data.sessionToken && data.sessionToken !== sessionToken) {
+    setSessionToken(data.sessionToken);
+  }
   return data;
 }
 
@@ -112,10 +139,22 @@ export const api = {
   login: (email, password) => call('login', { email, password }),
   register: (payload) => call('register', payload),
   setup: (payload) => call('setup', payload),
-  logout: () => call('logout').catch(() => null),
+  logout: async () => {
+    try {
+      await call('logout');
+    } catch {
+      /* déconnexion locale même si le serveur est momentanément absent */
+    }
+    setSessionToken('');
+    return null;
+  },
   createUser: (payload) => call('create_user', payload),
   sync: (ops) => call('sync', { ops }),
-  reset: () => call('reset'),
+  reset: async () => {
+    const data = await call('reset');
+    setSessionToken('');
+    return data;
+  },
 };
 
 // Compare deux états et renvoie la liste minimale des changements à envoyer au serveur.

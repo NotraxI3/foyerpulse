@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CART_KEY, SESSION_KEY, loadDatabase, saveDatabase, resetDatabase } from '../store/db.js';
-import { api, diffDatabases, hasApi, loadApiConfig } from '../store/api.js';
+import { api, diffDatabases, hasApi, loadApiConfig, setSessionToken } from '../store/api.js';
 import { getMembership, getProduct } from '../lib/selectors.js';
 import {
   hashPassword,
@@ -44,8 +44,14 @@ export function AppProvider({ children }) {
   const [mode, setMode] = useState('loading');
   const modeRef = useRef('loading');
   const serverErrorRef = useRef('');
+  // Dès que la base a répondu une fois, on reste en mode serveur : une panne
+  // passagère ne doit pas déconnecter la personne ni effacer ses données.
+  const connectedOnceRef = useRef(false);
   const pendingOpsRef = useRef([]);
   const flushTimerRef = useRef(null);
+  const [installedAt, setInstalledAt] = useState(() => {
+    try { return localStorage.getItem('foyerpulse.installedAt') || null; } catch { return null; }
+  });
 
   const currentUser = useMemo(
     () => db.users.find((user) => user.id === sessionId) || null,
@@ -58,6 +64,18 @@ export function AppProvider({ children }) {
     dbRef.current = db;
     saveDatabase(db);
   }, [db]);
+
+  // Mise à jour en douceur : si un site existant n'a pas encore de date
+  // d'installation enregistrée, on la déduit du premier compte créé.
+  useEffect(() => {
+    if (installedAt) return;
+    if (!db.users.length) return;
+    const first = [...db.users].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))[0];
+    const value = first?.createdAt || db.createdAt || null;
+    if (!value) return;
+    setInstalledAt(value);
+    try { localStorage.setItem('foyerpulse.installedAt', value); } catch {}
+  }, [db, installedAt]);
 
   useEffect(() => {
     try {
@@ -137,6 +155,11 @@ export function AppProvider({ children }) {
       setDb(data.db);
     }
     if (data && 'sessionUserId' in data) setSessionIdState(data.sessionUserId || null);
+    if (data?.sessionToken) setSessionToken(data.sessionToken);
+    if (data?.installedAt) {
+      setInstalledAt(data.installedAt);
+      try { localStorage.setItem('foyerpulse.installedAt', data.installedAt); } catch {}
+    }
   }, []);
 
   const refreshRemote = useCallback(async () => {
@@ -157,48 +180,120 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const config = await loadApiConfig();
-      if (!alive) return;
-      if (config.apiUrl && hasApi()) {
+    let reconnectTimer = null;
+    const wait = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+    // Si le serveur revient plus tard, on repasse tout seul en mode base de données.
+    const scheduleReconnect = () => {
+      if (reconnectTimer || !alive) return;
+      reconnectTimer = window.setInterval(async () => {
+        if (!alive || modeRef.current === 'api') return;
         try {
           const data = await api.bootstrap();
           if (!alive) return;
           applyRemote(data);
+          serverErrorRef.current = '';
           setServerError('');
+          connectedOnceRef.current = true;
+          setModeSafe('api');
+          window.clearInterval(reconnectTimer);
+          reconnectTimer = null;
+          notify('La base de données est de nouveau disponible.', 'success', 'Connexion rétablie');
+        } catch {
+          /* on réessaie à la prochaine passe */
+        }
+      }, 15000);
+    };
+
+    (async () => {
+      const config = await loadApiConfig();
+      if (!alive) return;
+      if (!config.apiUrl || !hasApi()) {
+        if (alive && !connectedOnceRef.current) setModeSafe('local');
+        return;
+      }
+
+      // La session doit rester valable sur toutes les pages et après un rechargement.
+      // On réessaie donc brièvement en cas de coupure réseau, et on ne repasse
+      // jamais en mode local après avoir contacté la base une fois.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const data = await api.bootstrap();
+          if (!alive) return;
+          applyRemote(data);
+          serverErrorRef.current = '';
+          setServerError('');
+          connectedOnceRef.current = true;
           setModeSafe('api');
           return;
         } catch (error) {
           console.warn('API indisponible ou erreur serveur.', error);
-          // Deux cas :
-          // - le serveur PHP a répondu avec une vraie erreur (BDD mal configurée, etc.) :
-          //   on affiche le vrai message pour aider à corriger, sans basculer en mode local.
-          // - le backend n'est pas joignable du tout (aperçu statique, pas de PHP) :
-          //   on bascule en mode local pour que le site reste utilisable.
-          if (error?.kind === 'server') {
+
+          if (error?.kind === 'server' && !connectedOnceRef.current) {
             const message = error.message || 'Le serveur a signalé une erreur.';
             serverErrorRef.current = message;
             setServerError(message);
             setModeSafe('api_error');
             notify(message, 'error', 'Connexion à la base de données');
+            scheduleReconnect();
             return;
           }
-          // no_php / network : pas de backend actif, on reste en mode local silencieusement utile.
+
+          if (error?.kind === 'no_php') {
+            if (connectedOnceRef.current) {
+              setModeSafe('api');
+              return;
+            }
+            serverErrorRef.current = '';
+            setServerError('');
+            setModeSafe('local');
+            return;
+          }
+
+          if (attempt < 2 && alive) {
+            await wait(500 * (attempt + 1));
+            continue;
+          }
+          if (!alive) return;
+          if (connectedOnceRef.current) {
+            setModeSafe('api');
+            notify(
+              'Le serveur ne répond pas pour le moment. Tes actions seront envoyées dès son retour.',
+              'error',
+              'Base de données'
+            );
+            return;
+          }
           serverErrorRef.current = '';
           setServerError('');
-          if (error?.kind !== 'no_php') {
-            notify(
-              'Le serveur n’a pas répondu. Le site fonctionne quand même sur cet appareil (données enregistrées dans le navigateur). Pour partager les données entre plusieurs appareils, configure la base MariaDB (voir le README).',
-              'info',
-              'Mode local'
-            );
-          }
+          notify(
+            'Le serveur n’a pas répondu. Le site fonctionne quand même sur cet appareil (données enregistrées dans le navigateur). Pour partager les données entre plusieurs appareils, configure la base MariaDB (voir le README).',
+            'info',
+            'Mode local'
+          );
+          setModeSafe('local');
+          scheduleReconnect();
+          return;
         }
       }
-      if (alive) setModeSafe('local');
     })();
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+      if (reconnectTimer) window.clearInterval(reconnectTimer);
+    };
   }, [applyRemote, notify, setModeSafe]);
+
+  // Revenir sur l'onglet re lit la base : la session est ainsi toujours à jour,
+  // même si le cookie a été perdu entre-temps.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (modeRef.current !== 'api' || pendingOpsRef.current.length) return;
+      refreshRemote();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refreshRemote]);
 
   const setCartSafe = useCallback((next) => {
     cartRef.current = next;
@@ -316,6 +411,7 @@ export function AppProvider({ children }) {
         return { ok: false, error: error.message };
       }
     }
+    const now = new Date().toISOString();
     const user = {
       id: uid('u'),
       firstName: cleanFirst,
@@ -324,15 +420,18 @@ export function AppProvider({ children }) {
       passwordHash: hashPassword(password),
       role: 'proprietaire',
       classe: 'Direction',
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
     commit((current) => ({ ...current, users: [user, ...current.users] }));
+    setInstalledAt(now);
+    try { localStorage.setItem('foyerpulse.installedAt', now); } catch {}
     setSessionIdState(user.id);
     return { ok: true, user };
   }, [applyRemote, commit]);
 
   const logout = useCallback(() => {
     if (modeRef.current === 'api') api.logout();
+    setSessionToken('');
     setSessionIdState(null);
     setCartOpen(false);
   }, []);
@@ -861,9 +960,12 @@ export function AppProvider({ children }) {
     const next = resetDatabase();
     dbRef.current = next;
     setDb(next);
+    setSessionToken('');
     setSessionIdState(null);
     setCartSafe([]);
     setCartOpen(false);
+    setInstalledAt(null);
+    try { localStorage.removeItem('foyerpulse.installedAt'); } catch {}
     return { ok: true };
   }, [setCartSafe]);
 
@@ -897,6 +999,7 @@ export function AppProvider({ children }) {
     isOwner,
     mode,
     serverError,
+    installedAt,
     cart,
     cartItems,
     cartCount,

@@ -4,3 +4,13 @@
 @import './styles/public.css';
 @import './styles/membership.css';
 @import './styles/pages.css';
+
+/* Note d'installation (production) */
+.admin-install-note{
+  display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;
+  background:#fff8ef;border:1px solid #ecdcc7;border-radius:16px;
+  padding:14px 18px;margin:0 0 18px;color:#5a4338;
+}
+.admin-install-note__label{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#a26a45;}
+.admin-install-note strong{font-size:15px;color:#3f2c23;}
+.admin-install-note__text{font-size:13px;color:#7a6559;}
