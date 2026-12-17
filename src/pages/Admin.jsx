@@ -123,10 +123,10 @@ function ProductForm({ initial, onCancel, onSave }) {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setForm((previous) => ({ ...previous, [key]: value }));
   };
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    const result = onSave(form);
-    if (!result.ok) setError(result.error);
+    const result = await onSave(form);
+    if (!result.ok) setError(result.error || 'Une erreur est survenue.');
   };
   return (
     <form className="form" onSubmit={submit}>
@@ -198,10 +198,10 @@ function ActivityForm({ initial, onCancel, onSave }) {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setForm((previous) => ({ ...previous, [key]: value }));
   };
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    const result = onSave(form);
-    if (!result.ok) setError(result.error);
+    const result = await onSave(form);
+    if (!result.ok) setError(result.error || 'Une erreur est survenue.');
   };
   return (
     <form className="form" onSubmit={submit}>
@@ -280,10 +280,10 @@ function NewsForm({ initial, onCancel, onSave }) {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setForm((previous) => ({ ...previous, [key]: value }));
   };
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    const result = onSave(form);
-    if (!result.ok) setError(result.error);
+    const result = await onSave(form);
+    if (!result.ok) setError(result.error || 'Une erreur est survenue.');
   };
   return (
     <form className="form" onSubmit={submit}>
@@ -348,10 +348,10 @@ function BudgetForm({ onCancel, onSave }) {
   });
   const [error, setError] = useState('');
   const update = (key) => (event) => setForm((previous) => ({ ...previous, [key]: event.target.value }));
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    const result = onSave(form);
-    if (!result.ok) setError(result.error);
+    const result = await onSave(form);
+    if (!result.ok) setError(result.error || 'Une erreur est survenue.');
   };
   return (
     <form className="form" onSubmit={submit}>
@@ -403,10 +403,10 @@ function UserForm({ actorRole, onCancel, onSave }) {
   const update = (key) => (event) => {
     setForm((previous) => ({ ...previous, [key]: event.target.value }));
   };
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    const result = onSave(form);
-    if (!result.ok) setError(result.error);
+    const result = await onSave(form);
+    if (!result.ok) setError(result.error || 'Une erreur est survenue.');
   };
   const roles = actorRole === 'proprietaire'
     ? ['vendeur', 'admin', 'bureau', 'eleve']
@@ -553,7 +553,8 @@ export default function Admin() {
     setParams(key === 'apercu' ? {} : { onglet: key }, { replace: true });
   };
 
-  const run = (result, successMessage) => {
+  const run = async (resultPromise, successMessage) => {
+    const result = await resultPromise;
     if (!result.ok) {
       notify(result.error, 'error');
       return false;
@@ -562,8 +563,8 @@ export default function Admin() {
     return true;
   };
 
-  const handleProductSave = (payload) => {
-    const result = saveProduct(payload);
+  const handleProductSave = async (payload) => {
+    const result = await saveProduct(payload);
     if (result.ok) {
       setProductModal(null);
       notify(payload.id ? 'Produit mis à jour.' : 'Nouveau produit ajouté à la boutique.', 'success');
@@ -571,8 +572,8 @@ export default function Admin() {
     return result;
   };
 
-  const handleActivitySave = (payload) => {
-    const result = saveActivity(payload);
+  const handleActivitySave = async (payload) => {
+    const result = await saveActivity(payload);
     if (result.ok) {
       setActivityModal(null);
       notify(payload.id ? 'Activité mise à jour.' : 'Activité créée et publiée.', 'success');
@@ -580,8 +581,8 @@ export default function Admin() {
     return result;
   };
 
-  const handleNewsSave = (payload) => {
-    const result = saveNews(payload);
+  const handleNewsSave = async (payload) => {
+    const result = await saveNews(payload);
     if (result.ok) {
       setNewsModal(null);
       notify(payload.id ? 'Actualité mise à jour.' : 'Actualité publiée sur le site.', 'success');
@@ -589,8 +590,8 @@ export default function Admin() {
     return result;
   };
 
-  const handleBudgetSave = (payload) => {
-    const result = addBudgetEntry(payload);
+  const handleBudgetSave = async (payload) => {
+    const result = await addBudgetEntry(payload);
     if (result.ok) {
       setBudgetModal(false);
       notify('Opération ajoutée au budget.', 'success');
@@ -598,8 +599,8 @@ export default function Admin() {
     return result;
   };
 
-  const handleUserCreate = (payload) => {
-    const result = createUser(payload);
+  const handleUserCreate = async (payload) => {
+    const result = await createUser(payload);
     if (result.ok) {
       setUserModal(false);
       notify(`Compte ${ROLE_LABELS[result.user.role]} créé pour ${fullName(result.user)}.`, 'success');
@@ -631,8 +632,8 @@ export default function Admin() {
       message: `« ${product.name} » disparaîtra de la boutique. Les commandes déjà passées gardent leur historique.`,
       confirmLabel: 'Supprimer',
       danger: true,
-      action: () => {
-        if (run(deleteProduct(product.id), 'Produit supprimé.')) setConfirm(null);
+      action: async () => {
+        if (await run(deleteProduct(product.id), 'Produit supprimé.')) setConfirm(null);
       },
     });
   };
@@ -643,8 +644,8 @@ export default function Admin() {
       message: `« ${activity.title} » et ses inscriptions seront supprimées. Cette action est définitive.`,
       confirmLabel: 'Supprimer',
       danger: true,
-      action: () => {
-        if (run(deleteActivity(activity.id), 'Activité supprimée.')) setConfirm(null);
+      action: async () => {
+        if (await run(deleteActivity(activity.id), 'Activité supprimée.')) setConfirm(null);
       },
     });
   };
@@ -655,8 +656,8 @@ export default function Admin() {
       message: `« ${article.title} » sera retirée du site.`,
       confirmLabel: 'Supprimer',
       danger: true,
-      action: () => {
-        if (run(deleteNews(article.id), 'Actualité supprimée.')) setConfirm(null);
+      action: async () => {
+        if (await run(deleteNews(article.id), 'Actualité supprimée.')) setConfirm(null);
       },
     });
   };
@@ -667,8 +668,8 @@ export default function Admin() {
       message: `« ${entry.label} » (${formatPrice(entry.amount)}) sera retirée du budget.`,
       confirmLabel: 'Supprimer',
       danger: true,
-      action: () => {
-        if (run(deleteBudgetEntry(entry.id), 'Opération supprimée.')) setConfirm(null);
+      action: async () => {
+        if (await run(deleteBudgetEntry(entry.id), 'Opération supprimée.')) setConfirm(null);
       },
     });
   };
@@ -679,8 +680,8 @@ export default function Admin() {
       message: `La carte de ${membership.name} ne sera plus valide. L’élève pourra envoyer une nouvelle demande.`,
       confirmLabel: 'Révoquer',
       danger: true,
-      action: () => {
-        if (run(revokeMembership(membership.id), 'Adhésion révoquée.')) setConfirm(null);
+      action: async () => {
+        if (await run(revokeMembership(membership.id), 'Adhésion révoquée.')) setConfirm(null);
       },
     });
   };
@@ -692,20 +693,20 @@ export default function Admin() {
         message: `${fullName(user)} redeviendra élève et perdra l’accès à l’espace Bureau.`,
         confirmLabel: 'Retirer l’accès',
         danger: true,
-        action: () => {
-          if (run(setUserRole(user.id, 'eleve'), `${fullName(user)} est maintenant élève.`)) setConfirm(null);
+        action: async () => {
+          if (await run(setUserRole(user.id, 'eleve'), `${fullName(user)} est maintenant élève.`)) setConfirm(null);
         },
       });
       return;
     }
-    run(setUserRole(user.id, role), `${fullName(user)} est maintenant ${ROLE_LABELS[role]}.`);
+    void run(setUserRole(user.id, role), `${fullName(user)} est maintenant ${ROLE_LABELS[role]}.`);
   };
 
   const nextStatus = (order) => {
     const label = order.status === 'en_attente' ? 'prête' : order.status === 'prete' ? 'récupérée' : null;
     if (!label) return;
     const status = order.status === 'en_attente' ? 'prete' : 'recuperee';
-    run(updateOrderStatus(order.id, status), `Commande ${order.ref} marquée ${label}.`);
+    void run(updateOrderStatus(order.id, status), `Commande ${order.ref} marquée ${label}.`);
   };
 
   const lowStock = [...db.products].filter((product) => product.active && product.stock <= 10).sort((a, b) => a.stock - b.stock);

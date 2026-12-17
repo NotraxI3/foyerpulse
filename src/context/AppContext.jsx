@@ -681,7 +681,7 @@ export function AppProvider({ children }) {
     return { ok: true, user };
   }, [sessionId]);
 
-  const saveProduct = useCallback((input) => {
+  const saveProduct = useCallback(async (input) => {
     const guard = guardStaff();
     if (!guard.ok) return guard;
     const name = String(input.name || '').trim();
@@ -691,6 +691,7 @@ export function AppProvider({ children }) {
     if (!Number.isFinite(price) || price < 0) return { ok: false, error: 'Indique un prix valide.' };
     if (!Number.isFinite(stock) || stock < 0) return { ok: false, error: 'Indique un stock valide.' };
     const payload = {
+      id: input.id || uid('p'),
       name,
       description: String(input.description || '').trim(),
       price: Number(price.toFixed(2)),
@@ -700,35 +701,44 @@ export function AppProvider({ children }) {
       gradient: input.gradient || 'sun',
       active: input.active !== false,
     };
-    if (input.id) {
-      commit((current) => ({
-        ...current,
-        products: current.products.map((product) =>
-          product.id === input.id ? { ...product, ...payload } : product,
-        ),
-      }));
-      return { ok: true, id: input.id };
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.saveProduct(payload);
+        applyRemote(data);
+        return { ok: true, id: payload.id };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Enregistrement impossible.' };
+      }
     }
-    const product = { id: uid('p'), ...payload };
-    commit((current) => ({ ...current, products: [product, ...current.products] }));
-    return { ok: true, id: product.id };
-  }, [commit, guardStaff]);
-
-  const deleteProduct = useCallback((productId) => {
-    const guard = guardStaff();
-    if (!guard.ok) return guard;
     commit((current) => ({
       ...current,
-      products: current.products.filter((product) => product.id !== productId),
+      products: input.id
+        ? current.products.map((product) => (product.id === input.id ? { ...product, ...payload } : product))
+        : [payload, ...current.products],
     }));
-    return { ok: true };
-  }, [commit, guardStaff]);
+    return { ok: true, id: payload.id };
+  }, [applyRemote, commit, guardStaff]);
 
-  const updateOrderStatus = useCallback((orderId, status) => {
+  const deleteProduct = useCallback(async (productId) => {
+    const guard = guardStaff();
+    if (!guard.ok) return guard;
+    if (modeRef.current === 'api') {
+      try { const data = await api.deleteProduct(productId); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Suppression impossible.' }; }
+    }
+    commit((current) => ({ ...current, products: current.products.filter((product) => product.id !== productId) }));
+    return { ok: true };
+  }, [applyRemote, commit, guardStaff]);
+
+  const updateOrderStatus = useCallback(async (orderId, status) => {
     const guard = guardStaff();
     if (!guard.ok) return guard;
     if (!['en_attente', 'prete', 'recuperee'].includes(status)) {
       return { ok: false, error: 'Statut de commande inconnu.' };
+    }
+    if (modeRef.current === 'api') {
+      try { const data = await api.setOrderStatus(orderId, status); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Mise à jour impossible.' }; }
     }
     commit((current) => ({
       ...current,
@@ -737,9 +747,9 @@ export function AppProvider({ children }) {
       ),
     }));
     return { ok: true };
-  }, [commit, guardStaff]);
+  }, [applyRemote, commit, guardStaff]);
 
-  const saveActivity = useCallback((input) => {
+  const saveActivity = useCallback(async (input) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
     const title = String(input.title || '').trim();
@@ -747,6 +757,7 @@ export function AppProvider({ children }) {
     if (!title) return { ok: false, error: 'Le titre de l’activité est obligatoire.' };
     if (!date || Number.isNaN(date.getTime())) return { ok: false, error: 'Indique une date valide.' };
     const payload = {
+      id: input.id || uid('a'),
       title,
       description: String(input.description || '').trim(),
       date: date.toISOString(),
@@ -758,78 +769,77 @@ export function AppProvider({ children }) {
       gradient: input.gradient || 'sun',
       published: input.published !== false,
     };
-    if (input.id) {
-      commit((current) => ({
-        ...current,
-        activities: current.activities.map((activity) =>
-          activity.id === input.id ? { ...activity, ...payload } : activity,
-        ),
-      }));
-      return { ok: true, id: input.id };
+    if (modeRef.current === 'api') {
+      try { const data = await api.saveActivity(payload); applyRemote(data); return { ok: true, id: payload.id }; }
+      catch (error) { return { ok: false, error: error.message || 'Enregistrement impossible.' }; }
     }
-    const activity = { id: uid('a'), ...payload };
-    commit((current) => ({ ...current, activities: [activity, ...current.activities] }));
-    return { ok: true, id: activity.id };
-  }, [commit, guardManager]);
+    commit((current) => ({
+      ...current,
+      activities: input.id
+        ? current.activities.map((activity) => (activity.id === input.id ? { ...activity, ...payload } : activity))
+        : [payload, ...current.activities],
+    }));
+    return { ok: true, id: payload.id };
+  }, [applyRemote, commit, guardManager]);
 
-  const deleteActivity = useCallback((activityId) => {
+  const deleteActivity = useCallback(async (activityId) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
+    if (modeRef.current === 'api') {
+      try { const data = await api.deleteActivity(activityId); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Suppression impossible.' }; }
+    }
     commit((current) => ({
       ...current,
       activities: current.activities.filter((activity) => activity.id !== activityId),
-      registrations: current.registrations.filter(
-        (registration) => registration.activityId !== activityId,
-      ),
+      registrations: current.registrations.filter((registration) => registration.activityId !== activityId),
     }));
     return { ok: true };
-  }, [commit, guardManager]);
+  }, [applyRemote, commit, guardManager]);
 
-  const validateMembership = useCallback((membershipId) => {
+  const validateMembership = useCallback(async (membershipId) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
+    if (modeRef.current === 'api') {
+      try { const data = await api.setMembershipStatus(membershipId, 'validee'); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Validation impossible.' }; }
+    }
     commit((current) => ({
       ...current,
       memberships: current.memberships.map((membership) =>
         membership.id === membershipId && membership.status !== 'validee'
-          ? {
-              ...membership,
-              status: 'validee',
-              number: membership.number || makeMemberNumber(),
-              decidedAt: new Date().toISOString(),
-              decidedBy: guard.user.id,
-            }
+          ? { ...membership, status: 'validee', number: membership.number || makeMemberNumber(), decidedAt: new Date().toISOString(), decidedBy: guard.user.id }
           : membership,
       ),
     }));
     return { ok: true };
-  }, [commit, guardManager]);
+  }, [applyRemote, commit, guardManager]);
 
-  const revokeMembership = useCallback((membershipId) => {
+  const revokeMembership = useCallback(async (membershipId) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
+    if (modeRef.current === 'api') {
+      try { const data = await api.setMembershipStatus(membershipId, 'revoquee'); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Révocation impossible.' }; }
+    }
     commit((current) => ({
       ...current,
       memberships: current.memberships.map((membership) =>
         membership.id === membershipId
-          ? {
-              ...membership,
-              status: 'revoquee',
-              decidedAt: new Date().toISOString(),
-              decidedBy: guard.user.id,
-            }
+          ? { ...membership, status: 'revoquee', decidedAt: new Date().toISOString(), decidedBy: guard.user.id }
           : membership,
       ),
     }));
     return { ok: true };
-  }, [commit, guardManager]);
+  }, [applyRemote, commit, guardManager]);
 
-  const saveNews = useCallback((input) => {
+  const saveNews = useCallback(async (input) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
     const title = String(input.title || '').trim();
     if (!title) return { ok: false, error: 'Le titre est obligatoire.' };
     const payload = {
+      id: input.id || uid('n'),
       title,
       excerpt: String(input.excerpt || '').trim(),
       body: String(input.body || '').trim(),
@@ -840,28 +850,31 @@ export function AppProvider({ children }) {
       author: String(input.author || guard.user.firstName).trim(),
       featured: Boolean(input.featured),
     };
-    if (input.id) {
-      commit((current) => ({
-        ...current,
-        news: current.news.map((article) =>
-          article.id === input.id ? { ...article, ...payload } : article,
-        ),
-      }));
-      return { ok: true, id: input.id };
+    if (modeRef.current === 'api') {
+      try { const data = await api.saveNews(payload); applyRemote(data); return { ok: true, id: payload.id }; }
+      catch (error) { return { ok: false, error: error.message || 'Enregistrement impossible.' }; }
     }
-    const article = { id: uid('n'), ...payload };
-    commit((current) => ({ ...current, news: [article, ...current.news] }));
-    return { ok: true, id: article.id };
-  }, [commit, guardManager]);
+    commit((current) => ({
+      ...current,
+      news: input.id
+        ? current.news.map((article) => (article.id === input.id ? { ...article, ...payload } : article))
+        : [payload, ...current.news],
+    }));
+    return { ok: true, id: payload.id };
+  }, [applyRemote, commit, guardManager]);
 
-  const deleteNews = useCallback((newsId) => {
+  const deleteNews = useCallback(async (newsId) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
+    if (modeRef.current === 'api') {
+      try { const data = await api.deleteNews(newsId); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Suppression impossible.' }; }
+    }
     commit((current) => ({ ...current, news: current.news.filter((article) => article.id !== newsId) }));
     return { ok: true };
-  }, [commit, guardManager]);
+  }, [applyRemote, commit, guardManager]);
 
-  const addBudgetEntry = useCallback((input) => {
+  const addBudgetEntry = useCallback(async (input) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
     const label = String(input.label || '').trim();
@@ -878,18 +891,26 @@ export function AppProvider({ children }) {
       date: input.date ? new Date(input.date).toISOString() : new Date().toISOString(),
       category: String(input.category || 'Divers').trim(),
     };
+    if (modeRef.current === 'api') {
+      try { const data = await api.saveBudget(entry); applyRemote(data); return { ok: true, entry }; }
+      catch (error) { return { ok: false, error: error.message || 'Enregistrement impossible.' }; }
+    }
     commit((current) => ({ ...current, budget: [entry, ...current.budget] }));
     return { ok: true, entry };
-  }, [commit, guardManager]);
+  }, [applyRemote, commit, guardManager]);
 
-  const deleteBudgetEntry = useCallback((entryId) => {
+  const deleteBudgetEntry = useCallback(async (entryId) => {
     const guard = guardManager();
     if (!guard.ok) return guard;
+    if (modeRef.current === 'api') {
+      try { const data = await api.deleteBudget(entryId); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Suppression impossible.' }; }
+    }
     commit((current) => ({ ...current, budget: current.budget.filter((entry) => entry.id !== entryId) }));
     return { ok: true };
-  }, [commit, guardManager]);
+  }, [applyRemote, commit, guardManager]);
 
-  const setUserRole = useCallback((userId, role) => {
+  const setUserRole = useCallback(async (userId, role) => {
     const guard = guardOwner();
     if (!guard.ok) return guard;
     if (!['eleve', 'bureau', 'admin', 'vendeur'].includes(role)) {
@@ -898,12 +919,16 @@ export function AppProvider({ children }) {
     if (userId === guard.user.id) {
       return { ok: false, error: 'Tu ne peux pas modifier ton propre rôle de propriétaire.' };
     }
+    if (modeRef.current === 'api') {
+      try { const data = await api.setUserRole(userId, role); applyRemote(data); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message || 'Mise à jour impossible.' }; }
+    }
     commit((current) => ({
       ...current,
       users: current.users.map((user) => (user.id === userId ? { ...user, role } : user)),
     }));
     return { ok: true };
-  }, [commit, guardOwner]);
+  }, [applyRemote, commit, guardOwner]);
 
   // Le Bureau (ou le propriétaire) crée directement des comptes utilisateurs.
   const createUser = useCallback(async (input) => {

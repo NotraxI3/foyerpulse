@@ -149,6 +149,17 @@ export const api = {
     return null;
   },
   createUser: (payload) => call('create_user', payload),
+  saveProduct: (payload) => call('save_product', payload),
+  deleteProduct: (id) => call('delete_product', { id }),
+  saveActivity: (payload) => call('save_activity', payload),
+  deleteActivity: (id) => call('delete_activity', { id }),
+  saveNews: (payload) => call('save_news', payload),
+  deleteNews: (id) => call('delete_news', { id }),
+  saveBudget: (payload) => call('save_budget', payload),
+  deleteBudget: (id) => call('delete_budget', { id }),
+  setOrderStatus: (id, status) => call('set_order_status', { id, status }),
+  setMembershipStatus: (id, status) => call('set_membership_status', { id, status }),
+  setUserRole: (id, role) => call('set_user_role', { id, role }),
   sync: (ops) => call('sync', { ops }),
   reset: async () => {
     const data = await call('reset');

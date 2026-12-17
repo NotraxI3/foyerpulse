@@ -67,10 +67,16 @@ function fail(string $message, int $code = 400): void
 
 function requestBody(): array
 {
+    static $cached = null;
+    if ($cached !== null) return $cached;
     $raw = file_get_contents('php://input');
-    if ($raw === false || $raw === '') return [];
+    if ($raw === false || $raw === '') {
+        $cached = [];
+        return $cached;
+    }
     $data = json_decode($raw, true);
-    return is_array($data) ? $data : [];
+    $cached = is_array($data) ? $data : [];
+    return $cached;
 }
 
 function text($value, int $max = 255): string
@@ -563,6 +569,183 @@ try {
             }
             unset($_SESSION['foyerpulse_user']);
             respond(['ok' => true]);
+        }
+
+        case 'save_product': {
+            $user = currentUser($pdo);
+            if (!isStaff($user)) fail('Cette action est réservée à l’équipe du foyer.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64) ?: 'p_' . bin2hex(random_bytes(6));
+            $name = text($body['name'] ?? '', 180);
+            $price = (float)($body['price'] ?? 0);
+            $stock = (int)($body['stock'] ?? 0);
+            if ($name === '') fail('Le nom du produit est obligatoire.');
+            if ($price < 0) fail('Indique un prix valide.');
+            if ($stock < 0) fail('Indique un stock valide.');
+            $data = [
+                'id' => $id,
+                'name' => $name,
+                'description' => text($body['description'] ?? '', 2000),
+                'price' => round($price, 2),
+                'stock' => $stock,
+                'category' => text($body['category'] ?? 'Snacks', 80) ?: 'Snacks',
+                'emoji' => text($body['emoji'] ?? '🍽️', 20) ?: '🍽️',
+                'gradient' => text($body['gradient'] ?? 'sun', 30) ?: 'sun',
+                'active' => !empty($body['active']),
+            ];
+            upsert($pdo, 'products', $data, array_keys(MAPS['products']));
+            respond(['ok' => true, 'id' => $id] + bootstrap($pdo));
+        }
+
+        case 'delete_product': {
+            $user = currentUser($pdo);
+            if (!isStaff($user)) fail('Cette action est réservée à l’équipe du foyer.', 403);
+            $id = text(requestBody()['id'] ?? '', 64);
+            if ($id === '') fail('Produit introuvable.');
+            deleteRow($pdo, 'products', $id);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'save_activity': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64) ?: 'a_' . bin2hex(random_bytes(6));
+            $title = text($body['title'] ?? '', 180);
+            $date = toDbDate($body['date'] ?? null, null);
+            if ($title === '') fail('Le titre de l’activité est obligatoire.');
+            if (!$date) fail('Indique une date valide.');
+            $data = [
+                'id' => $id,
+                'title' => $title,
+                'description' => text($body['description'] ?? '', 4000),
+                'date' => toIso($date),
+                'endDate' => toIso(toDbDate($body['endDate'] ?? null, null)),
+                'location' => text($body['location'] ?? '', 180),
+                'capacity' => max(0, (int)($body['capacity'] ?? 0)),
+                'price' => max(0, round((float)($body['price'] ?? 0), 2)),
+                'emoji' => text($body['emoji'] ?? '🎉', 20) ?: '🎉',
+                'gradient' => text($body['gradient'] ?? 'sun', 30) ?: 'sun',
+                'published' => !empty($body['published']),
+            ];
+            upsert($pdo, 'activities', $data, array_keys(MAPS['activities']));
+            respond(['ok' => true, 'id' => $id] + bootstrap($pdo));
+        }
+
+        case 'delete_activity': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $id = text(requestBody()['id'] ?? '', 64);
+            if ($id === '') fail('Activité introuvable.');
+            deleteRow($pdo, 'activities', $id);
+            execSql($pdo, 'DELETE FROM registrations WHERE activity_id = ?', [$id]);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'save_news': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64) ?: 'n_' . bin2hex(random_bytes(6));
+            $title = text($body['title'] ?? '', 180);
+            if ($title === '') fail('Le titre est obligatoire.');
+            $data = [
+                'id' => $id,
+                'title' => $title,
+                'excerpt' => text($body['excerpt'] ?? '', 1000),
+                'body' => text($body['body'] ?? '', 20000),
+                'tag' => text($body['tag'] ?? 'Vie du foyer', 80) ?: 'Vie du foyer',
+                'emoji' => text($body['emoji'] ?? '📰', 20) ?: '📰',
+                'gradient' => text($body['gradient'] ?? 'wheat', 30) ?: 'wheat',
+                'date' => toIso(toDbDate($body['date'] ?? null, date('Y-m-d H:i:s'))),
+                'author' => text($body['author'] ?? ($user['first_name'] ?? 'Le Bureau'), 120) ?: 'Le Bureau',
+                'featured' => !empty($body['featured']),
+            ];
+            upsert($pdo, 'news', $data, array_keys(MAPS['news']));
+            respond(['ok' => true, 'id' => $id] + bootstrap($pdo));
+        }
+
+        case 'delete_news': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $id = text(requestBody()['id'] ?? '', 64);
+            if ($id === '') fail('Actualité introuvable.');
+            deleteRow($pdo, 'news', $id);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'save_budget': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64) ?: 'b_' . bin2hex(random_bytes(6));
+            $label = text($body['label'] ?? '', 180);
+            $amount = (float)($body['amount'] ?? 0);
+            $type = ($body['type'] ?? 'recette') === 'depense' ? 'depense' : 'recette';
+            if ($label === '') fail('Donne un libellé à l’opération.');
+            if ($amount <= 0) fail('Indique un montant supérieur à zéro.');
+            $data = [
+                'id' => $id,
+                'type' => $type,
+                'label' => $label,
+                'amount' => round($amount, 2),
+                'date' => toIso(toDbDate($body['date'] ?? null, date('Y-m-d H:i:s'))),
+                'category' => text($body['category'] ?? 'Divers', 80) ?: 'Divers',
+            ];
+            upsert($pdo, 'budget', $data, array_keys(MAPS['budget']));
+            respond(['ok' => true, 'id' => $id] + bootstrap($pdo));
+        }
+
+        case 'delete_budget': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $id = text(requestBody()['id'] ?? '', 64);
+            if ($id === '') fail('Opération introuvable.');
+            deleteRow($pdo, 'budget', $id);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'set_order_status': {
+            $user = currentUser($pdo);
+            if (!isStaff($user)) fail('Cette action est réservée à l’équipe du foyer.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64);
+            $status = text($body['status'] ?? '', 30);
+            if (!in_array($status, ['en_attente', 'prete', 'recuperee'], true)) fail('Statut de commande inconnu.');
+            if (!rowExists($pdo, 'orders', $id)) fail('Commande introuvable.');
+            upsert($pdo, 'orders', ['id' => $id, 'status' => $status, 'updatedAt' => date('c')], ['id', 'status', 'updatedAt']);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'set_membership_status': {
+            $user = currentUser($pdo);
+            if (!isManager($user)) fail('Cette action est réservée au Bureau.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64);
+            $status = text($body['status'] ?? '', 30);
+            if (!in_array($status, ['validee', 'revoquee'], true)) fail('Statut d’adhésion inconnu.');
+            $existing = one($pdo, 'SELECT * FROM memberships WHERE id = ?', [$id]);
+            if (!$existing) fail('Adhésion introuvable.');
+            $number = $existing['number'] ?? null;
+            if ($status === 'validee' && !$number) {
+                $number = 'FP-' . date('Y') . '-' . str_pad((string)random_int(1, 899), 3, '0', STR_PAD_LEFT);
+            }
+            execSql($pdo, 'UPDATE memberships SET status = ?, number = ?, decided_at = ?, decided_by = ? WHERE id = ?',
+                [$status, $number, date('Y-m-d H:i:s'), $user['id'], $id]);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'set_user_role': {
+            $user = currentUser($pdo);
+            if (!isOwner($user)) fail('Seul le propriétaire peut gérer les rôles du foyer.', 403);
+            $body = requestBody();
+            $id = text($body['id'] ?? '', 64);
+            $role = text($body['role'] ?? '', 30);
+            if (!in_array($role, ['eleve', 'bureau', 'admin', 'vendeur'], true)) fail('Rôle non autorisé.');
+            if ($id === $user['id']) fail('Tu ne peux pas modifier ton propre rôle de propriétaire.');
+            if (!rowExists($pdo, 'users', $id)) fail('Compte introuvable.');
+            execSql($pdo, 'UPDATE users SET role = ? WHERE id = ?', [$role, $id]);
+            respond(['ok' => true] + bootstrap($pdo));
         }
 
         case 'sync': {
