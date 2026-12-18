@@ -11,6 +11,17 @@ Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + M
 - **Bureau** : gérer les produits, les stocks, les commandes (en attente → prête → récupérée), les activités et les inscrits, les demandes d’adhésion, les actualités et le budget (recettes/dépenses).
 - **Propriétaire** : mêmes accès que le Bureau, et peut aussi attribuer ou retirer le rôle Bureau.
 
+## Réglages du foyer (espace Bureau)
+
+Dans **Bureau → Réglages**, le Bureau, l’Admin ou le propriétaire peut choisir :
+
+- **l’année scolaire** (affichée sur la carte de membre, l’accueil et les pages de compte) ;
+- **les horaires d’ouverture** : plusieurs plages, avec les jours et les heures de début/fin ;
+- **le lieu du foyer** et **l’adresse e-mail de contact** ;
+- **les commandes en ligne** : les autoriser ou les suspendre, choisir le délai maximum avant la fermeture (60 minutes par défaut, donc une heure) et rédiger le message affiché quand les commandes sont fermées.
+
+Les réglages sont enregistrés dans MariaDB (table `site_meta`, clé `settings`) et renvoyés à tous les appareils. Dans l’aperçu sans PHP, ils sont gardés dans le navigateur. Les horaires et l’année choisis apparaissent sur l’accueil, la boutique, le panier, l’en-tête, le pied de page et les cartes de membre. Les commandes sont refusées en dehors de la fenêtre définie, aussi bien dans le site que dans l’API PHP.
+
 ## Installation (avec base de données MariaDB)
 
 1. Crée une base MariaDB (par exemple `foyerpulse`) puis importe `backend/schema.sql` (phpMyAdmin > onglet SQL, ou `mariadb -u UTILISATEUR -p foyerpulse < backend/schema.sql`).

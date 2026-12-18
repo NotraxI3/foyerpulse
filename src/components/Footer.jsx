@@ -1,8 +1,14 @@
 import { Link } from 'react-router-dom';
 import { Clock, Mail, MapPin, Sparkles } from 'lucide-react';
 import Logo from './Logo.jsx';
+import { useApp } from '../context/AppContext.jsx';
+import { primarySlot, slotRange } from '../lib/settings.js';
 
 export default function Footer() {
+  const { db } = useApp();
+  const settings = db.settings;
+  const slot = primarySlot(settings);
+
   return (
     <footer className="site-footer">
       <div className="container">
@@ -30,15 +36,15 @@ export default function Footer() {
           <div className="footer-col">
             <h3>Nous trouver</h3>
             <span className="footer-info">
-              <MapPin size={16} /> Salle du foyer, bâtiment B
+              <MapPin size={16} /> {settings.location}
               <br />
               Lycée Saint-Michel
             </span>
             <span className="footer-info">
-              <Clock size={16} /> Lundi – vendredi, 12h – 14h
+              <Clock size={16} /> {slot ? `${slot.label}, ${slotRange(slot)}` : 'Foyer fermé pour le moment'}
             </span>
-            <a href="mailto:foyer@lycee-saint-michel.fr" className="footer-info">
-              <Mail size={16} /> foyer@lycee-saint-michel.fr
+            <a href={`mailto:${settings.email}`} className="footer-info">
+              <Mail size={16} /> {settings.email}
             </a>
           </div>
 

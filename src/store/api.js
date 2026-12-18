@@ -167,6 +167,7 @@ export const api = {
   setOrderStatus: (id, status) => call('set_order_status', { id, status }),
   setMembershipStatus: (id, status) => call('set_membership_status', { id, status }),
   setUserRole: (id, role) => call('set_user_role', { id, role }),
+  saveSettings: (payload) => call('save_settings', payload),
   sync: (ops) => call('sync', { ops }),
   reset: async () => {
     const data = await call('reset');

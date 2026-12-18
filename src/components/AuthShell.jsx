@@ -1,8 +1,14 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, Clock, Sparkles, Ticket } from 'lucide-react';
 import { PulseMark } from './Logo.jsx';
+import { useApp } from '../context/AppContext.jsx';
+import { primarySlot, schoolYearShort, slotRange } from '../lib/settings.js';
 
 export default function AuthShell({ eyebrow, title, subtitle, children, footer }) {
+  const { db } = useApp();
+  const settings = db.settings;
+  const slot = primarySlot(settings);
+
   return (
     <div className="auth-page">
       <div className="container auth-page__inner">
@@ -37,14 +43,14 @@ export default function AuthShell({ eyebrow, title, subtitle, children, footer }
           <div className="auth-art__card">
             <div className="auth-art__card-top">
               <span>Carte de membre</span>
-              <span>2026</span>
+              <span>{schoolYearShort(settings)}</span>
             </div>
             <strong>Ton nom</strong>
             <span>Ta classe · carte à demander</span>
             <div className="auth-art__stripe" />
           </div>
           <div className="auth-art__foot">
-            <span>Ouvert du lundi au vendredi · 12h – 14h</span>
+            <span>{slot ? `${slot.label} · ${slotRange(slot)}` : 'Foyer fermé pour le moment'}</span>
             <Link to="/">Découvrir le foyer <ArrowRight size={14} /></Link>
           </div>
         </aside>

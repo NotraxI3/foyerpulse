@@ -355,3 +355,54 @@
   .mini-order, .mini-activity, .account-activity { flex-wrap: wrap; }
   .cart-btn__label, .header-join { display: none; }
 }
+
+/* Bureau — réglages du foyer */
+.settings-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.settings-form { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.settings-panel { padding: 24px; }
+.settings-panel .field, .settings-panel .checkbox { margin-top: 12px; }
+.settings-panel .form__row { gap: 14px; }
+.settings-panel .form__hint { margin-top: 8px; }
+.settings-slot { padding: 16px; margin-top: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper-warm); }
+.settings-slot__head { display: flex; align-items: flex-end; gap: 10px; }
+.settings-slot__label { flex: 1; min-width: 0; }
+.settings-slot__head .icon-btn { flex: 0 0 auto; width: 38px; height: 38px; margin-bottom: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+.settings-slot__head .icon-btn:hover:not(:disabled) { color: var(--brick); border-color: var(--brick-soft); }
+.settings-slot__head .icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+.field-label { display: block; margin-top: 14px; font-size: .82rem; font-weight: 800; color: var(--ink-soft); }
+.settings-days { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.day-chip { min-width: 42px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--muted); font-size: .78rem; font-weight: 800; }
+.day-chip:hover { border-color: var(--brick-soft); color: var(--brick); }
+.day-chip--on { background: var(--brick); border-color: var(--brick); color: #fff; }
+.day-chip--on:hover { color: #fff; }
+.settings-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 4px 0 10px; }
+.settings-status { width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--bg-warm); color: var(--ink-soft); font-size: .88rem; }
+.settings-status strong { color: var(--brick); font-size: .95rem; }
+.settings-status--open strong { color: var(--green); }
+.settings-recap { position: sticky; top: 20px; }
+.settings-recap__list { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+.settings-recap__list > div { padding-bottom: 12px; border-bottom: 1px dashed var(--line); }
+.settings-recap__list > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.settings-recap__list dt { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 800; }
+.settings-recap__list dd { margin: 4px 0 0; color: var(--ink); font-weight: 700; line-height: 1.5; }
+
+@media (max-width: 1080px) {
+  .settings-grid { grid-template-columns: 1fr; }
+  .settings-recap { position: static; }
+}
+
+/* Boutique — fenêtre de commande choisie par le Bureau */
+.order-window-notice { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 22px; padding: 14px 18px; border: 1px solid #e9c9a8; border-radius: 16px; background: #fff8ec; color: var(--ink-soft); }
+.order-window-notice svg { flex: 0 0 auto; margin-top: 3px; color: var(--brick); }
+.order-window-notice strong { display: block; color: var(--brick); }
+.order-window-notice span { display: block; font-size: .88rem; }
+.order-window-notice--open { border-color: #b9d6bf; background: var(--green-soft); }
+.order-window-notice--open strong, .order-window-notice--open svg { color: var(--green); }
+.cart-hours--closed { color: var(--brick) !important; font-weight: 700; }
+
+@media (max-width: 720px) {
+  .settings-panel { padding: 18px; }
+  .settings-slot { padding: 13px; }
+  .settings-slot .form__row { grid-template-columns: 1fr 1fr; }
+  .order-window-notice { padding: 12px 14px; }
+}

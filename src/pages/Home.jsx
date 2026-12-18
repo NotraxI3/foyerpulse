@@ -18,6 +18,7 @@ import { SectionHead } from '../components/UI.jsx';
 import { PulseMark } from '../components/Logo.jsx';
 import { formatPrice, formatShortDate, formatWeekday, formatTime } from '../lib/utils.js';
 import { upcomingActivities, sortedNews } from '../lib/selectors.js';
+import { enabledSlots, primarySlot, schoolYearShort, slotRange } from '../lib/settings.js';
 
 const QR_CELLS = [
   1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1,
@@ -25,7 +26,10 @@ const QR_CELLS = [
 ];
 
 export default function Home() {
-  const { db, addToCart, notify, setCartOpen } = useApp();
+  const { db, addToCart, notify, setCartOpen, orderStatus } = useApp();
+  const settings = db.settings;
+  const slot = primarySlot(settings);
+  const hours = enabledSlots(settings);
   const activities = upcomingActivities(db).slice(0, 3);
   const news = sortedNews(db).slice(0, 3);
   const nextActivity = activities[0];
@@ -69,7 +73,7 @@ export default function Home() {
               </Link>
             </div>
             <ul className="hero__proof">
-              <li><Clock size={16} /> Ouvert 5 jours sur 7</li>
+              <li><Clock size={16} /> {slot ? `${slot.label} · ${slotRange(slot)}` : 'Foyer fermé pour le moment'}</li>
               <li><Banknote size={16} /> Paiement au retrait</li>
               <li><Users size={16} /> Fait par les élèves</li>
             </ul>
@@ -84,7 +88,7 @@ export default function Home() {
                   <PulseMark className="member-card-preview__mark" />
                   <span>FoyerPulse</span>
                 </div>
-                <span className="member-card-preview__tag">Carte 2026</span>
+                <span className="member-card-preview__tag">Carte {schoolYearShort(settings)}</span>
               </div>
               <div className="member-card-preview__body">
                 <span className="member-card-preview__label">Carte de membre</span>
@@ -125,8 +129,8 @@ export default function Home() {
             <div className="float-card float-card--hours">
               <Clock size={18} />
               <div>
-                <strong>Ouvert aujourd’hui</strong>
-                <span>12h – 14h · Salle du foyer</span>
+                <strong>{slot ? 'Horaires du foyer' : 'Foyer fermé'}</strong>
+                <span>{slot ? `${slot.label} · ${slotRange(slot)}` : 'Horaires à annoncer'}</span>
               </div>
             </div>
           </div>
@@ -217,16 +221,25 @@ export default function Home() {
             <aside className="home-hours-card">
               <div className="home-hours-card__top">
                 <Coffee size={26} />
-                <span className="badge badge--green">Ouvert</span>
+                <span className={`badge ${orderStatus.open ? 'badge--green' : 'badge--gold'}`}>
+                  {orderStatus.open ? 'Commandes ouvertes' : 'Commandes fermées'}
+                </span>
               </div>
               <h3>Passe nous voir</h3>
-              <p>La salle du foyer t’accueille chaque midi pour manger, traîner ou donner un coup de main.</p>
+              <p>La salle du foyer t’accueille aux horaires choisis par l’équipe pour manger, traîner ou donner un coup de main.</p>
               <div className="home-hours">
-                <div><span>Lundi – vendredi</span><strong>12h – 14h</strong></div>
-                <div><span>Jeudi après-midi</span><strong>13h – 14h</strong></div>
+                {hours.length ? (
+                  hours.map((item) => (
+                    <div key={item.id}>
+                      <span>{item.label}</span><strong>{slotRange(item)}</strong>
+                    </div>
+                  ))
+                ) : (
+                  <div><span>Aucun horaire publié</span><strong>—</strong></div>
+                )}
               </div>
               <div className="home-hours-card__place">
-                <MapPin size={16} /> Salle du foyer, bâtiment B
+                <MapPin size={16} /> {settings.location}
               </div>
               <Link to="/actualites" className="home-hours-card__link">
                 Les nouvelles du foyer <ArrowRight size={16} />
@@ -317,7 +330,7 @@ export default function Home() {
             <div className="membership-cta__shape membership-cta__shape--one" aria-hidden="true" />
             <div className="membership-cta__shape membership-cta__shape--two" aria-hidden="true" />
             <div className="membership-cta__copy">
-              <span className="eyebrow eyebrow--light"><Sparkles size={15} /> Adhésion 2026 – 2027</span>
+              <span className="eyebrow eyebrow--light"><Sparkles size={15} /> Adhésion {settings.schoolYear.replace('-', ' – ')}</span>
               <h2>Ta carte de membre t’ouvre toutes les portes du foyer.</h2>
               <p>
                 Demande ton adhésion en quelques secondes, suis sa validation et retrouve ta carte

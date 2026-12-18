@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { CART_KEY, DB_KEY, SESSION_KEY, loadDatabase, saveDatabase, resetDatabase } from '../store/db.js';
 import { api, diffDatabases, hasApi, loadApiConfig, setSessionToken } from '../store/api.js';
 import { getMembership, getProduct } from '../lib/selectors.js';
+import { normalizeSettings, orderingStatus } from '../lib/settings.js';
 import {
   hashPassword,
   makeMemberNumber,
@@ -69,6 +70,13 @@ export function AppProvider({ children }) {
   // Important : en mode serveur, un visiteur non connecté reçoit une base sans
   // liste d'utilisateurs, donc "db.users vide" ne veut PAS dire "site non installé".
   const [installed, setInstalled] = useState(null);
+  // Horloge lente : la fenêtre de commande s'ouvre/se ferme toute seule à l'écran.
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const currentUser = useMemo(
     () => db.users.find((user) => user.id === sessionId) || null,
@@ -177,8 +185,9 @@ export function AppProvider({ children }) {
 
   const applyRemote = useCallback((data) => {
     if (data?.db) {
-      dbRef.current = data.db;
-      setDb(data.db);
+      const remote = { ...data.db, settings: normalizeSettings(data.db.settings) };
+      dbRef.current = remote;
+      setDb(remote);
     }
     if (data && 'sessionUserId' in data) setSessionIdState(data.sessionUserId || null);
     if (data?.sessionToken) setSessionToken(data.sessionToken);
@@ -604,6 +613,10 @@ export function AppProvider({ children }) {
   const placeOrder = useCallback(async () => {
     if (!currentUser) {
       return { ok: false, error: 'Connecte-toi pour passer commande.' };
+    }
+    const windowStatus = orderingStatus(dbRef.current.settings, new Date());
+    if (!windowStatus.open) {
+      return { ok: false, error: `${windowStatus.title} : ${windowStatus.reason}` };
     }
     const current = dbRef.current;
     const lines = cartRef.current
@@ -1114,6 +1127,24 @@ export function AppProvider({ children }) {
     return { ok: true, user };
   }, [applyRemote, commit, guardManager]);
 
+  // Réglages du foyer : année scolaire, horaires, lieu, fenêtre de commande.
+  const saveSettings = useCallback(async (input) => {
+    const guard = guardManager();
+    if (!guard.ok) return guard;
+    const settings = normalizeSettings(input);
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.saveSettings(settings);
+        applyRemote(data);
+        return { ok: true, settings: normalizeSettings(data?.db?.settings || settings) };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Enregistrement des réglages impossible.' };
+      }
+    }
+    commit((current) => ({ ...current, settings }));
+    return { ok: true, settings };
+  }, [applyRemote, commit, guardManager]);
+
   const resetSite = useCallback(async () => {
     if (modeRef.current === 'api') {
       try {
@@ -1158,6 +1189,11 @@ export function AppProvider({ children }) {
     [cartItems],
   );
 
+  const orderStatus = useMemo(
+    () => orderingStatus(db.settings, new Date(now)),
+    [db.settings, now],
+  );
+
   const value = {
     db,
     currentUser,
@@ -1173,6 +1209,7 @@ export function AppProvider({ children }) {
     cartTotal,
     cartOpen,
     setCartOpen,
+    orderStatus,
     toasts,
     notify,
     dismissToast,
@@ -1203,6 +1240,7 @@ export function AppProvider({ children }) {
     deleteBudgetEntry,
     setUserRole,
     createUser,
+    saveSettings,
     resetSite,
   };
 

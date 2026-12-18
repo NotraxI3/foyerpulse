@@ -1,4 +1,5 @@
 import { createEmptyDatabase } from '../data/seed.js';
+import { normalizeSettings } from '../lib/settings.js';
 
 export const DB_KEY = 'foyerpulse.database.v2';
 export const SESSION_KEY = 'foyerpulse.session.v1';
@@ -25,7 +26,9 @@ export function loadDatabase() {
     const raw = localStorage.getItem(DB_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.version === 2 && Array.isArray(parsed.users)) return parsed;
+      if (parsed && parsed.version === 2 && Array.isArray(parsed.users)) {
+        return { ...parsed, settings: normalizeSettings(parsed.settings) };
+      }
     }
   } catch (error) {
     console.warn('Base locale illisible, réinitialisation.', error);

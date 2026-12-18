@@ -23,6 +23,7 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Ticket,
   Trash2,
   TrendingDown,
@@ -36,6 +37,15 @@ import { PageHeader, OrderStatusBadge, MembershipStatusBadge, RoleBadge, EmptySt
 import Modal from '../components/Modal.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { NAV_KEY } from '../store/db.js';
+import {
+  DAY_OPTIONS,
+  deadlineForSlot,
+  normalizeSettings,
+  openingSummary,
+  orderingStatus,
+  schoolYearOptions,
+  slotRange,
+} from '../lib/settings.js';
 import {
   adminStats,
   allMemberships,
@@ -68,6 +78,7 @@ const TABS = [
   { key: 'actualites', label: 'Actualités', icon: Megaphone, manager: true },
   { key: 'budget', label: 'Budget', icon: Wallet, manager: true },
   { key: 'equipe', label: 'Équipe', icon: UserCog, manager: true },
+  { key: 'reglages', label: 'Réglages', icon: SlidersHorizontal, manager: true },
 ];
 
 function toInputDate(iso) {
@@ -458,6 +469,237 @@ function UserForm({ actorRole, onCancel, onSave }) {
   );
 }
 
+function SettingsPanel({ settings, onSave }) {
+  const [form, setForm] = useState(() => normalizeSettings(settings));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const update = (key, value) => setForm((previous) => ({ ...previous, [key]: value }));
+  const updateSlot = (index, key, value) =>
+    setForm((previous) => ({
+      ...previous,
+      slots: previous.slots.map((slot, position) =>
+        position === index ? { ...slot, [key]: value } : slot,
+      ),
+    }));
+  const toggleDay = (index, day) =>
+    setForm((previous) => ({
+      ...previous,
+      slots: previous.slots.map((slot, position) => {
+        if (position !== index) return slot;
+        const days = slot.days.includes(day)
+          ? slot.days.filter((value) => value !== day)
+          : [...slot.days, day].sort((a, b) => a - b);
+        return { ...slot, days };
+      }),
+    }));
+  const addSlot = () =>
+    setForm((previous) => ({
+      ...previous,
+      slots: [
+        ...previous.slots,
+        {
+          id: `plage_${previous.slots.length + 1}`,
+          label: `Autre plage ${previous.slots.length + 1}`,
+          days: [1, 2, 3, 4, 5],
+          open: '12:00',
+          close: '14:00',
+          enabled: true,
+        },
+      ].slice(0, 4),
+    }));
+  const removeSlot = (index) =>
+    setForm((previous) => ({ ...previous, slots: previous.slots.filter((_, position) => position !== index) }));
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    const result = await onSave(form);
+    setSaving(false);
+    if (!result.ok) setError(result.error || 'Les réglages n’ont pas pu être enregistrés.');
+  };
+
+  const preview = normalizeSettings(form);
+  const status = orderingStatus(preview, new Date());
+  const example = preview.slots
+    .filter((slot) => slot.enabled)
+    .map((slot) => {
+      const deadline = deadlineForSlot(slot, preview.orderLeadMinutes);
+      return deadline ? `${slot.label} : ${deadline}` : null;
+    })
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <form className="settings-form" onSubmit={submit}>
+      <section className="admin-panel settings-panel">
+        <div className="admin-panel__head">
+          <div>
+            <h3>Année et informations du foyer</h3>
+            <p>Ces informations apparaissent sur le site, y compris sur la carte de membre.</p>
+          </div>
+        </div>
+        <div className="form__row">
+          <label className="field">
+            <span>Année scolaire</span>
+            <input
+              list="annees-scolaires"
+              value={form.schoolYear}
+              onChange={(event) => update('schoolYear', event.target.value)}
+              placeholder="2026-2027"
+              required
+            />
+            <datalist id="annees-scolaires">
+              {schoolYearOptions().map((year) => <option key={year} value={year} />)}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>Lieu du foyer</span>
+            <input
+              value={form.location}
+              onChange={(event) => update('location', event.target.value)}
+              placeholder="Salle du foyer, bâtiment B"
+            />
+          </label>
+        </div>
+        <label className="field">
+          <span>Adresse e-mail de contact</span>
+          <input
+            type="email"
+            value={form.email}
+            onChange={(event) => update('email', event.target.value)}
+            placeholder="foyer@lycee-saint-michel.fr"
+          />
+        </label>
+      </section>
+
+      <section className="admin-panel settings-panel">
+        <div className="admin-panel__head">
+          <div>
+            <h3>Horaires d’ouverture</h3>
+            <p>Indique les plages pendant lesquelles le foyer accueille les élèves.</p>
+          </div>
+          <button type="button" className="btn btn--outline btn--sm" onClick={addSlot} disabled={form.slots.length >= 4}>
+            <Plus size={16} /> Ajouter une plage
+          </button>
+        </div>
+        {form.slots.map((slot, index) => (
+          <div className="settings-slot" key={slot.id || index}>
+            <div className="settings-slot__head">
+              <label className="field settings-slot__label">
+                <span>Nom de la plage</span>
+                <input
+                  value={slot.label}
+                  onChange={(event) => updateSlot(index, 'label', event.target.value)}
+                  placeholder="Lundi – vendredi"
+                />
+              </label>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => removeSlot(index)}
+                disabled={form.slots.length <= 1}
+                aria-label={`Supprimer la plage ${index + 1}`}
+                title="Supprimer cette plage"
+              >
+                <Trash2 size={16} />
+              </button>
+            </div>
+            <div className="form__row">
+              <label className="field">
+                <span>Ouverture</span>
+                <input type="time" value={slot.open} onChange={(event) => updateSlot(index, 'open', event.target.value)} />
+              </label>
+              <label className="field">
+                <span>Fermeture</span>
+                <input type="time" value={slot.close} onChange={(event) => updateSlot(index, 'close', event.target.value)} />
+              </label>
+            </div>
+            <span className="field-label">Jours d’ouverture</span>
+            <div className="settings-days" role="group" aria-label={`Jours de la plage ${index + 1}`}>
+              {DAY_OPTIONS.map((day) => (
+                <button
+                  key={day.value}
+                  type="button"
+                  className={`day-chip ${slot.days.includes(day.value) ? 'day-chip--on' : ''}`}
+                  onClick={() => toggleDay(index, day.value)}
+                  aria-pressed={slot.days.includes(day.value)}
+                  title={day.label}
+                >
+                  {day.short}
+                </button>
+              ))}
+            </div>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={slot.enabled}
+                onChange={(event) => updateSlot(index, 'enabled', event.target.checked)}
+              />
+              <span>Plage active ({slotRange(slot)})</span>
+            </label>
+          </div>
+        ))}
+      </section>
+
+      <section className="admin-panel settings-panel">
+        <div className="admin-panel__head">
+          <div>
+            <h3>Commandes en ligne</h3>
+            <p>Tu décides jusqu’à quand les élèves peuvent commander avant la fermeture.</p>
+          </div>
+        </div>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={form.ordersOpen}
+            onChange={(event) => update('ordersOpen', event.target.checked)}
+          />
+          <span>Autoriser les commandes en ligne</span>
+        </label>
+        <label className="field">
+          <span>Délai maximum avant la fermeture (minutes)</span>
+          <input
+            type="number"
+            min="0"
+            max="240"
+            step="5"
+            value={form.orderLeadMinutes}
+            onChange={(event) => update('orderLeadMinutes', event.target.value)}
+          />
+        </label>
+        <p className="form__hint">
+          Mets 60 pour arrêter les commandes une heure avant la fermeture du foyer. 0 autorise les
+          commandes jusqu’à l’heure de fermeture.
+        </p>
+        {example ? <p className="form__hint"><strong>Dernières commandes :</strong> {example}.</p> : null}
+        <label className="field">
+          <span>Message quand les commandes sont fermées</span>
+          <textarea
+            rows={2}
+            value={form.orderNotice}
+            onChange={(event) => update('orderNotice', event.target.value)}
+            placeholder="Les commandes en ligne sont fermées pour le moment…"
+          />
+        </label>
+      </section>
+
+      <div className="settings-actions">
+        <div className={`settings-status ${status.open ? 'settings-status--open' : ''}`}>
+          <strong>{status.open ? 'Commandes ouvertes actuellement' : status.title}</strong>
+          <span>{status.reason}</span>
+          {!preview.ordersOpen ? <span>Les commandes sont désactivées dans le formulaire.</span> : null}
+        </div>
+        {error ? <p className="form__error">{error}</p> : null}
+        <button type="submit" className="btn btn--primary btn--lg" disabled={saving}>
+          <Check size={18} /> {saving ? 'Enregistrement…' : 'Enregistrer les réglages'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function Admin() {
   const {
     db,
@@ -477,6 +719,7 @@ export default function Admin() {
     deleteBudgetEntry,
     setUserRole,
     createUser,
+    saveSettings,
     resetSite,
     notify,
   } = useApp();
@@ -562,6 +805,12 @@ export default function Admin() {
     }
     if (successMessage) notify(successMessage, 'success');
     return true;
+  };
+
+  const handleSettingsSave = async (input) => {
+    const result = await saveSettings(input);
+    if (result.ok) notify('Réglages enregistrés. Le site affiche maintenant ces informations.', 'success', 'Réglages du foyer');
+    return result;
   };
 
   const handleProductSave = async (payload) => {
@@ -1527,6 +1776,65 @@ export default function Admin() {
                   </table>
                 </div>
               </section>
+            </div>
+          ) : null}
+
+          {tab === 'reglages' && canManage ? (
+            <div className="admin-tab">
+              <div className="admin-tab__head">
+                <div>
+                  <span className="eyebrow">Réglages du foyer</span>
+                  <h2>Informations et horaires</h2>
+                  <p>
+                    Choisis l’année scolaire, les horaires d’ouverture et le délai maximum pour
+                    commander. Les changements sont enregistrés et visibles par les élèves.
+                  </p>
+                </div>
+              </div>
+              <div className="settings-grid">
+                <SettingsPanel
+                  key={JSON.stringify(db.settings)}
+                  settings={db.settings}
+                  onSave={handleSettingsSave}
+                />
+                <aside className="admin-panel settings-recap">
+                  <div className="admin-panel__head">
+                    <div>
+                      <h3>En ce moment</h3>
+                      <p>Un aperçu de ce que voient les élèves.</p>
+                    </div>
+                  </div>
+                  <dl className="settings-recap__list">
+                    <div>
+                      <dt>Année scolaire</dt>
+                      <dd>{db.settings.schoolYear}</dd>
+                    </div>
+                    <div>
+                      <dt>Ouverture du foyer</dt>
+                      <dd>{openingSummary(db.settings)}</dd>
+                    </div>
+                    <div>
+                      <dt>Lieu</dt>
+                      <dd>{db.settings.location}</dd>
+                    </div>
+                    <div>
+                      <dt>Délai de commande</dt>
+                      <dd>
+                        {db.settings.ordersOpen
+                          ? `${db.settings.orderLeadMinutes} min avant la fermeture`
+                          : 'Commandes suspendues'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Commandes maintenant</dt>
+                      <dd>{orderingStatus(db.settings, new Date()).title}</dd>
+                    </div>
+                  </dl>
+                  <p className="form__hint">
+                    Le paiement reste en espèces au retrait : aucun paiement en ligne n’est proposé.
+                  </p>
+                </aside>
+              </div>
             </div>
           ) : null}
         </div>

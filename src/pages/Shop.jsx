@@ -15,6 +15,7 @@ import {
 import { PageHeader, SectionHead, EmptyState, StockPill } from '../components/UI.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { formatPrice } from '../lib/utils.js';
+import { primarySlot, slotRange } from '../lib/settings.js';
 
 function ProductCard({ product }) {
   const { addToCart, notify } = useApp();
@@ -78,7 +79,9 @@ function ProductCard({ product }) {
 }
 
 export default function Shop() {
-  const { db, cartCount, cartTotal, setCartOpen } = useApp();
+  const { db, cartCount, cartTotal, setCartOpen, orderStatus } = useApp();
+  const settings = db.settings;
+  const slot = primarySlot(settings);
   const [category, setCategory] = useState('Tous');
   const [query, setQuery] = useState('');
 
@@ -112,13 +115,20 @@ export default function Shop() {
       >
         <div className="shop-perks">
           <span><Banknote size={16} /> Paiement en espèces au retrait</span>
-          <span><Clock size={16} /> Retrait lundi – vendredi, 12h – 14h</span>
-          <span><MapPin size={16} /> Salle du foyer, bâtiment B</span>
+          <span><Clock size={16} /> Retrait {slot ? `${slot.label}, ${slotRange(slot)}` : 'aux horaires du foyer'}</span>
+          <span><MapPin size={16} /> {settings.location}</span>
         </div>
       </PageHeader>
 
       <section className="section section--tight">
         <div className="container">
+          <div className={`order-window-notice ${orderStatus.open ? 'order-window-notice--open' : ''}`} role="status">
+            <Clock size={18} />
+            <div>
+              <strong>{orderStatus.title}</strong>
+              <span>{orderStatus.reason}</span>
+            </div>
+          </div>
           <div className="shop-toolbar">
             <div className="filter-chips" role="group" aria-label="Filtrer par catégorie">
               {categories.map((item) => (
@@ -190,7 +200,10 @@ export default function Shop() {
               <span className="step-card__num">1</span>
               <span className="step-card__icon"><ShoppingBag size={22} /></span>
               <h3>Je choisis</h3>
-              <p>Ajoute tes produits au panier et vérifie les quantités. Tu peux commander à l’avance.</p>
+              <p>
+                Ajoute tes produits au panier et vérifie les quantités. Tu peux commander jusqu’à{' '}
+                {settings.orderLeadMinutes} min avant la fermeture du foyer.
+              </p>
             </div>
             <div className="step-card">
               <span className="step-card__num">2</span>
@@ -202,7 +215,10 @@ export default function Shop() {
               <span className="step-card__num">3</span>
               <span className="step-card__icon"><Banknote size={22} /></span>
               <h3>Je récupère et je paie</h3>
-              <p>Passe au foyer entre 12h et 14h et règle en espèces. Ta commande est marquée récupérée.</p>
+              <p>
+                Passe au foyer {slot ? `${slot.label} de ${slotRange(slot)}` : 'aux horaires affichés en haut de page'} et
+                règle en espèces. Ta commande est marquée récupérée.
+              </p>
             </div>
           </div>
         </div>

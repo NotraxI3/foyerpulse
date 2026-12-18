@@ -400,6 +400,153 @@ function setMeta(PDO $pdo, string $key, string $value): void
     }
 }
 
+/* ---------- Réglages modifiables par le Bureau ---------- */
+// Les réglages sont plus longs que l'ancienne colonne VARCHAR(255) : on
+// agrandit la colonne sur les sites installés avant cette version.
+function ensureSettingsColumn(PDO $pdo): void
+{
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+    try {
+        $column = one($pdo, "SHOW COLUMNS FROM site_meta LIKE 'meta_value'");
+        if ($column && stripos((string)($column['Type'] ?? ''), 'text') === false) {
+            execSql($pdo, 'ALTER TABLE site_meta MODIFY COLUMN meta_value TEXT NOT NULL');
+        }
+    } catch (Throwable $e) {
+        // Migration impossible : readSettings renverra les valeurs par défaut.
+    }
+}
+
+function defaultSettings(): array
+{
+    $year = (int)date('Y');
+    $start = ((int)date('n') >= 8) ? $year : $year - 1;
+    return [
+        'schoolYear' => $start . '-' . ($start + 1),
+        'location' => 'Salle du foyer, bâtiment B',
+        'email' => 'foyer@lycee-saint-michel.fr',
+        'ordersOpen' => true,
+        'orderLeadMinutes' => 60,
+        'orderNotice' => 'Les commandes en ligne sont fermées pour le moment. Passe nous voir au foyer.',
+        'slots' => [
+            ['id' => 'midi', 'label' => 'Lundi – vendredi', 'days' => [1, 2, 3, 4, 5], 'open' => '12:00', 'close' => '14:00', 'enabled' => true],
+            ['id' => 'jeudi', 'label' => 'Jeudi après-midi', 'days' => [4], 'open' => '16:00', 'close' => '18:00', 'enabled' => true],
+        ],
+    ];
+}
+
+function normalizeSettingsValue($value): array
+{
+    $base = defaultSettings();
+    if (!is_array($value)) return $base;
+    $settings = $base;
+    $year = text($value['schoolYear'] ?? '', 12);
+    if (preg_match('/^(\d{4})-(\d{4})$/', $year, $match) && ((int)$match[2] === (int)$match[1] + 1)) {
+        $settings['schoolYear'] = $year;
+    }
+    $settings['location'] = text($value['location'] ?? '', 120) ?: $base['location'];
+    $email = text($value['email'] ?? '', 120);
+    $settings['email'] = filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : $base['email'];
+    $settings['ordersOpen'] = array_key_exists('ordersOpen', $value) ? (bool)$value['ordersOpen'] : true;
+    $lead = $value['orderLeadMinutes'] ?? null;
+    $settings['orderLeadMinutes'] = is_numeric($lead)
+        ? max(0, min(240, (int)round((float)$lead)))
+        : $base['orderLeadMinutes'];
+    $settings['orderNotice'] = text($value['orderNotice'] ?? '', 220) ?: $base['orderNotice'];
+    if (isset($value['slots']) && is_array($value['slots']) && count($value['slots'])) {
+        $slots = [];
+        foreach (array_slice($value['slots'], 0, 4) as $index => $slot) {
+            if (!is_array($slot)) continue;
+            $fallback = $base['slots'][$index] ?? $base['slots'][0];
+            $id = text($slot['id'] ?? '', 24);
+            $days = [];
+            if (isset($slot['days']) && is_array($slot['days'])) {
+                foreach ($slot['days'] as $day) {
+                    $day = (int)$day;
+                    if ($day >= 1 && $day <= 7) $days[$day] = $day;
+                }
+            }
+            $days = array_values($days);
+            sort($days, SORT_NUMERIC);
+            $open = text($slot['open'] ?? '', 5);
+            $close = text($slot['close'] ?? '', 5);
+            $slots[] = [
+                'id' => preg_match('/^[a-zA-Z0-9_-]{1,24}$/', $id) ? $id : ('plage_' . ($index + 1)),
+                'label' => text($slot['label'] ?? '', 48) ?: $fallback['label'],
+                'days' => $days ?: $fallback['days'],
+                'open' => preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $open) ? $open : $fallback['open'],
+                'close' => preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $close) ? $close : $fallback['close'],
+                'enabled' => array_key_exists('enabled', $slot) ? (bool)$slot['enabled'] : (bool)$fallback['enabled'],
+            ];
+        }
+        if ($slots) $settings['slots'] = $slots;
+    }
+    return $settings;
+}
+
+function readSettings(PDO $pdo): array
+{
+    ensureSettingsColumn($pdo);
+    $raw = getMeta($pdo, 'settings');
+    return normalizeSettingsValue($raw !== null ? json_decode($raw, true) : null);
+}
+
+function minutesOfTime(string $value): int
+{
+    $parts = explode(':', $value);
+    return ((int)($parts[0] ?? 0)) * 60 + (int)($parts[1] ?? 0);
+}
+
+function formatMinutesValue(int $total): string
+{
+    $minutes = ((($total % 1440) + 1440) % 1440);
+    $rest = $minutes % 60;
+    return intdiv($minutes, 60) . 'h' . ($rest ? str_pad((string)$rest, 2, '0', STR_PAD_LEFT) : '');
+}
+
+function orderingWindow(array $settings, DateTime $now): array
+{
+    $closed = static function (string $title, string $reason): array {
+        return ['open' => false, 'title' => $title, 'reason' => $reason];
+    };
+    if (empty($settings['ordersOpen'])) {
+        return $closed('Commandes suspendues', (string)$settings['orderNotice']);
+    }
+    $day = (int)$now->format('N');
+    $minutes = ((int)$now->format('H')) * 60 + (int)$now->format('i');
+    $windows = [];
+    foreach ($settings['slots'] as $slot) {
+        if (empty($slot['enabled']) || !in_array($day, $slot['days'], true)) continue;
+        $start = minutesOfTime((string)$slot['open']);
+        $close = minutesOfTime((string)$slot['close']);
+        $windows[] = ['start' => $start, 'close' => $close, 'last' => $close - (int)$settings['orderLeadMinutes']];
+    }
+    if (!$windows) {
+        return $closed('Commandes fermées', 'Les commandes sont ouvertes pendant les horaires du foyer.');
+    }
+    foreach ($windows as $window) {
+        if ($window['last'] > $window['start'] && $minutes >= $window['start'] && $minutes < $window['last']) {
+            return [
+                'open' => true,
+                'title' => 'Commandes ouvertes',
+                'reason' => 'Dernière commande à ' . formatMinutesValue($window['last']) . ', soit ' . (int)$settings['orderLeadMinutes'] . ' min avant la fermeture.',
+            ];
+        }
+    }
+    foreach ($windows as $window) {
+        if ($minutes >= $window['start'] && $minutes < $window['close']) {
+            return $closed(
+                'Commandes fermées',
+                'Les commandes sont acceptées jusqu’à ' . formatMinutesValue($window['last'])
+                    . ' (' . (int)$settings['orderLeadMinutes'] . ' min avant la fermeture).'
+            );
+        }
+    }
+    $first = min(array_column($windows, 'start'));
+    return $closed('Commandes fermées', 'Les commandes reprennent à ' . formatMinutesValue($first) . ' pendant les horaires du foyer.');
+}
+
 function ensureInstalledMeta(PDO $pdo): ?string
 {
     $installedAt = getMeta($pdo, 'installed_at');
@@ -449,6 +596,7 @@ function bootstrap(PDO $pdo): array
             : readCollection($pdo, 'orders', 'user_id = ?', [$uid]),
         'news' => readCollection($pdo, 'news'),
         'budget' => $staff ? readCollection($pdo, 'budget') : [],
+        'settings' => readSettings($pdo),
         'createdAt' => gmdate('Y-m-d\TH:i:s.000\Z'),
     ];
 
@@ -775,11 +923,22 @@ try {
             respond(['ok' => true] + bootstrap($pdo));
         }
 
+        case 'save_settings': {
+            if (!isManager(currentUser($pdo))) fail('Cette action est réservée au Bureau.', 403);
+            $body = requestBody();
+            $settings = normalizeSettingsValue($body['settings'] ?? $body);
+            ensureSettingsColumn($pdo);
+            setMeta($pdo, 'settings', json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            respond(['ok' => true, 'settings' => $settings] + bootstrap($pdo));
+        }
+
         /* ---------- Actions de l'élève : écriture directe, confirmée par la base ---------- */
 
         case 'place_order': {
             $user = currentUser($pdo);
             if (!$user) fail('Connecte-toi pour passer commande.', 401);
+            $window = orderingWindow(readSettings($pdo), new DateTime());
+            if (!$window['open']) fail($window['title'] . ' : ' . $window['reason']);
             $body = requestBody();
             $items = $body['items'] ?? [];
             if (is_string($items)) $items = json_decode($items, true) ?: [];

@@ -1,5 +1,6 @@
 import { PulseMark } from '../components/Logo.jsx';
 import { formatDate } from '../lib/utils.js';
+import { useApp } from '../context/AppContext.jsx';
 
 const CELLS = [
   1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1,
@@ -7,6 +8,7 @@ const CELLS = [
 ];
 
 export default function MemberCard({ membership, compact = false }) {
+  const { db } = useApp();
   if (!membership) return null;
   return (
     <div className={`member-card ${compact ? 'member-card--compact' : ''}`}>
@@ -17,7 +19,7 @@ export default function MemberCard({ membership, compact = false }) {
           <PulseMark className="member-card__mark" />
           <span>FoyerPulse</span>
         </div>
-        <span className="member-card__year">Carte 2026 – 2027</span>
+        <span className="member-card__year">Carte {db.settings.schoolYear.replace('-', ' – ')}</span>
       </div>
       <div className="member-card__middle">
         <span className="member-card__label">Carte de membre</span>

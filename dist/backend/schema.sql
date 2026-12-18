@@ -111,8 +111,8 @@ CREATE TABLE IF NOT EXISTS budget (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS site_meta (
-  meta_key   VARCHAR(64)  NOT NULL,
-  meta_value VARCHAR(255) NOT NULL DEFAULT '',
+  meta_key   VARCHAR(64) NOT NULL,
+  meta_value TEXT        NOT NULL,
   PRIMARY KEY (meta_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

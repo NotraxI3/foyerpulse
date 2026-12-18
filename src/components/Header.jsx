@@ -16,6 +16,7 @@ import {
 import Logo from './Logo.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { ROLE_LABELS, fullName, initials } from '../lib/utils.js';
+import { primarySlot, slotRange } from '../lib/settings.js';
 
 const NAV = [
   { to: '/', label: 'Accueil', end: true },
@@ -26,7 +27,9 @@ const NAV = [
 ];
 
 export default function Header() {
-  const { currentUser, isStaff, cartCount, setCartOpen, logout, notify } = useApp();
+  const { db, currentUser, isStaff, cartCount, setCartOpen, logout, notify } = useApp();
+  const settings = db.settings;
+  const slot = primarySlot(settings);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
   const menuRef = useRef(null);
@@ -74,10 +77,10 @@ export default function Header() {
       <div className="topbar">
         <div className="container topbar__inner">
           <span className="topbar__item">
-            <Clock size={14} /> Lundi – vendredi · 12h – 14h
+            <Clock size={14} /> {slot ? `${slot.label} · ${slotRange(slot)}` : 'Foyer fermé pour le moment'}
           </span>
           <span className="topbar__item topbar__item--place">
-            <MapPin size={14} /> Salle du foyer, bâtiment B
+            <MapPin size={14} /> {settings.location}
           </span>
           <span className="topbar__note">
             <ShoppingBag size={14} /> Paiement en espèces au retrait
@@ -236,7 +239,7 @@ export default function Header() {
             )}
           </div>
           <div className="mobile-drawer__hours">
-            <Clock size={15} /> Ouvert du lundi au vendredi, 12h – 14h
+            <Clock size={15} /> {slot ? `${slot.label}, ${slotRange(slot)}` : 'Foyer fermé pour le moment'}
           </div>
         </div>
       </div>

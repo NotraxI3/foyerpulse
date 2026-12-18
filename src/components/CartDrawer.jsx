@@ -12,9 +12,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
 import { formatPrice } from '../lib/utils.js';
+import { primarySlot, slotRange } from '../lib/settings.js';
 
 export default function CartDrawer() {
   const {
+    db,
     cartOpen,
     setCartOpen,
     cartItems,
@@ -24,7 +26,9 @@ export default function CartDrawer() {
     currentUser,
     placeOrder,
     notify,
+    orderStatus,
   } = useApp();
+  const slot = primarySlot(db.settings);
   const [successOrder, setSuccessOrder] = useState(null);
   const navigate = useNavigate();
 
@@ -50,6 +54,10 @@ export default function CartDrawer() {
   }, [cartOpen, setCartOpen]);
 
   const handleOrder = async () => {
+    if (!orderStatus.open) {
+      notify(`${orderStatus.title} : ${orderStatus.reason}`, 'error', 'Commande impossible');
+      return;
+    }
     if (!currentUser) {
       setCartOpen(false);
       navigate('/connexion?redirect=/boutique');
@@ -182,8 +190,17 @@ export default function CartDrawer() {
                   <strong>Paiement en espèces</strong> au retrait au foyer. Aucun paiement en ligne.
                 </span>
               </p>
-              <button type="button" className="btn btn--primary btn--block btn--lg" onClick={handleOrder}>
-                {currentUser ? 'Passer commande' : 'Se connecter pour commander'}
+              <button
+                type="button"
+                className="btn btn--primary btn--block btn--lg"
+                onClick={handleOrder}
+                disabled={!orderStatus.open}
+              >
+                {!orderStatus.open
+                  ? 'Commandes fermées'
+                  : currentUser
+                    ? 'Passer commande'
+                    : 'Se connecter pour commander'}
                 <ArrowRight size={18} />
               </button>
               {!currentUser ? (
@@ -194,7 +211,12 @@ export default function CartDrawer() {
                   </Link>
                 </p>
               ) : null}
-              <p className="cart-hours">Retrait au foyer du lundi au vendredi, entre 12h et 14h.</p>
+              {!orderStatus.open ? (
+                <p className="cart-hours cart-hours--closed">{orderStatus.reason}</p>
+              ) : null}
+              <p className="cart-hours">
+                Retrait au foyer {slot ? `${slot.label}, ${slotRange(slot)}` : 'aux horaires affichés sur le site'}.
+              </p>
             </div>
           </>
         )}
