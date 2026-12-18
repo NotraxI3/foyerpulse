@@ -2,7 +2,7 @@
 
 Site du foyer du lycée Saint-Michel, en français et responsive : accueil, boutique, activités, carte de membre, actualités, comptes élèves et espace Bureau.
 
-Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + MariaDB** pour la base de données et l’API. Il n’y a pas de TypeScript.
+Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + MariaDB** pour la base de données et l’API. 
 
 ## Ce que le site permet
 
