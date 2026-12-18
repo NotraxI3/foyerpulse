@@ -4,12 +4,12 @@
  * À modifier après l'upload : remplace les valeurs ci-dessous par celles de ton hébergement.
  */
 return [
-    // Adresse de la base fournie pour FoyerPulse (serveur MariaDB du foyer).
-    'db_host' => '192.168.1.42',
+    // Adresse de la base MariaDB du foyer.
+    'db_host' => 'localhost',
     'db_port' => 3306,
     'db_name' => 'foyerpulse',
-    'db_user' => 'root',
-    'db_pass' => '21122009',
+    'db_user' => 'foyerpulse',
+    'db_pass' => 'FoyerPulse2026DB',
 
     // Origines autorisées à appeler l'API (utile si le site est sur un autre domaine).
     // Laisse ['*'] si le site et l'API sont sur le même domaine.

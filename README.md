@@ -14,7 +14,7 @@ Le projet utilise **React (JavaScript)** + Vite pour l’interface, et **PHP + M
 ## Installation (avec base de données MariaDB)
 
 1. Crée une base MariaDB (par exemple `foyerpulse`) puis importe `backend/schema.sql` (phpMyAdmin > onglet SQL, ou `mariadb -u UTILISATEUR -p foyerpulse < backend/schema.sql`).
-2. Vérifie les identifiants dans `backend/config.php` : l’adresse de la base, le port, le nom de la base, l’utilisateur et le mot de passe sont déjà renseignés. À adapter si ton hébergement change ces valeurs.
+2. Ouvre `backend/config.php` et renseigne les identifiants de ta base MariaDB (`db_host`, `db_port`, `db_name`, `db_user`, `db_pass`). Le fichier contient un exemple à remplacer par tes vraies valeurs.
 3. Installe et construis le site :
    ```bash
    npm install

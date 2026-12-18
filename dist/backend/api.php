@@ -292,14 +292,19 @@ function upsert(PDO $pdo, string $collection, array $data, array $allowed): void
         if (!array_key_exists($field, $data) || !isset($map[$field])) continue;
         $column = $map[$field];
         $columns[] = $column;
-        $key = ':' . $field;
-        $placeholders[] = $key;
+        $insertKey = ':i_' . $field;
+        $placeholders[] = $insertKey;
         $value = $data[$field];
         if (in_array($field, DATE_FIELDS[$collection] ?? [], true)) {
             $value = toDbDate($value, null);
         }
-        $params[$key] = normValue($value);
-        if ($column !== 'id') $updates[] = $column . ' = ' . $key;
+        $value = normValue($value);
+        $params[$insertKey] = $value;
+        if ($column !== 'id') {
+            $updateKey = ':u_' . $field;
+            $updates[] = $column . ' = ' . $updateKey;
+            $params[$updateKey] = $value;
+        }
     }
 
     if (!$columns) return;
