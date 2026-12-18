@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { CART_KEY, SESSION_KEY, loadDatabase, saveDatabase, resetDatabase } from '../store/db.js';
+import { CART_KEY, DB_KEY, SESSION_KEY, loadDatabase, saveDatabase, resetDatabase } from '../store/db.js';
 import { api, diffDatabases, hasApi, loadApiConfig, setSessionToken } from '../store/api.js';
 import { getMembership, getProduct } from '../lib/selectors.js';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../lib/utils.js';
 
 const AppContext = createContext(null);
+const SYNC_CHANNEL = 'foyerpulse.sync.v1';
 
 function readCart() {
   try {
@@ -29,6 +30,18 @@ function readSession() {
     return localStorage.getItem(SESSION_KEY) || null;
   } catch {
     return null;
+  }
+}
+
+// En mode local (aperçu sans PHP), les onglets d'un même navigateur partagent
+// la même base : on prévient les autres onglets dès qu'une donnée change.
+function broadcastLocal(dbNext, sessionNext) {
+  try {
+    const channel = new BroadcastChannel(SYNC_CHANNEL);
+    channel.postMessage({ type: 'db', db: dbNext, sessionId: sessionNext });
+    channel.close();
+  } catch {
+    /* navigateur sans BroadcastChannel : l'événement storage suffit */
   }
 }
 
@@ -80,6 +93,11 @@ export function AppProvider({ children }) {
     setInstalledAt(value);
     try { localStorage.setItem('foyerpulse.installedAt', value); } catch {}
   }, [db, installedAt]);
+
+  // En mode local, l'installation peut venir d'un autre onglet : on la suit.
+  useEffect(() => {
+    if (modeRef.current === 'local') setInstalled(db.users.length > 0);
+  }, [db.users.length]);
 
   useEffect(() => {
     try {
@@ -142,16 +160,20 @@ export function AppProvider({ children }) {
   }, [notify]);
 
   const commit = useCallback((updater, { sync = true } = {}) => {
-    const previous = dbRef.current;
+    const apiMode = modeRef.current === 'api';
+    // En mode local, la base du navigateur est la source de vérité : on relit
+    // avant d'écrire pour ne pas écraser une commande faite dans un autre onglet.
+    const previous = apiMode ? dbRef.current : loadDatabase();
     const next = typeof updater === 'function' ? updater(previous) : updater;
     dbRef.current = next;
     setDb(next);
     saveDatabase(next);
-    if (sync && modeRef.current === 'api') {
+    if (!apiMode) broadcastLocal(next, sessionId);
+    if (sync && apiMode) {
       queueOps(diffDatabases(previous, next));
     }
     return next;
-  }, [queueOps]);
+  }, [queueOps, sessionId]);
 
   const applyRemote = useCallback((data) => {
     if (data?.db) {
@@ -307,6 +329,52 @@ export function AppProvider({ children }) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refreshRemote]);
 
+  // Le Bureau voit les nouvelles commandes et adhésions sans avoir à recharger.
+  useEffect(() => {
+    if (mode !== 'api') return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (pendingOpsRef.current.length) return;
+      refreshRemote();
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [mode, refreshRemote]);
+
+  // Un autre onglet a modifié la base locale : on relit immédiatement.
+  useEffect(() => {
+    const applyIncoming = (incomingDb, incomingSession) => {
+      if (incomingDb && incomingDb.version === 2 && Array.isArray(incomingDb.users)) {
+        // Évite la boucle : deux onglets se renverraient sinon la même base.
+        if (JSON.stringify(dbRef.current) !== JSON.stringify(incomingDb)) {
+          dbRef.current = incomingDb;
+          setDb(incomingDb);
+        }
+      }
+      if (incomingSession !== undefined) setSessionIdState(incomingSession || null);
+    };
+    const onStorage = (event) => {
+      if (event.key === DB_KEY && event.newValue) {
+        try { applyIncoming(JSON.parse(event.newValue)); } catch { /* base illisible */ }
+      }
+      if (event.key === SESSION_KEY) applyIncoming(null, event.newValue || null);
+    };
+    window.addEventListener('storage', onStorage);
+    let channel = null;
+    try {
+      channel = new BroadcastChannel(SYNC_CHANNEL);
+      channel.onmessage = (event) => {
+        const message = event.data || {};
+        applyIncoming(message.db, message.sessionId);
+      };
+    } catch {
+      /* BroadcastChannel indisponible */
+    }
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      if (channel) channel.close();
+    };
+  }, []);
+
   const setCartSafe = useCallback((next) => {
     cartRef.current = next;
     setCart(next);
@@ -449,7 +517,7 @@ export function AppProvider({ children }) {
     setCartOpen(false);
   }, []);
 
-  const updateProfile = useCallback(({ firstName, lastName, classe, email }) => {
+  const updateProfile = useCallback(async ({ firstName, lastName, classe, email }) => {
     if (!currentUser) return { ok: false, error: 'Connecte-toi pour modifier ton profil.' };
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -470,22 +538,27 @@ export function AppProvider({ children }) {
       STAFF_ROLES.includes(currentUser.role) && String(classe || '').trim() === currentUser.classe;
     const cleanClass = normalizeClass(classe) || (keepStaffClass ? currentUser.classe : '');
     if (!cleanClass) return { ok: false, error: 'Choisis une classe dans la liste proposée.' };
+    const payload = {
+      firstName: String(firstName).trim(),
+      lastName: String(lastName).trim(),
+      classe: cleanClass,
+      email: cleanEmail,
+    };
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.updateProfile(payload);
+        applyRemote(data);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Enregistrement impossible.' };
+      }
+    }
     commit((current) => ({
       ...current,
-      users: current.users.map((user) =>
-        user.id === currentUser.id
-          ? {
-              ...user,
-              firstName: String(firstName).trim(),
-              lastName: String(lastName).trim(),
-              classe: cleanClass,
-              email: cleanEmail,
-            }
-          : user,
-      ),
+      users: current.users.map((user) => (user.id === currentUser.id ? { ...user, ...payload } : user)),
     }));
     return { ok: true };
-  }, [commit, currentUser]);
+  }, [applyRemote, commit, currentUser]);
 
   const addToCart = useCallback((productId, quantity = 1) => {
     const product = getProduct(dbRef.current, productId);
@@ -526,7 +599,7 @@ export function AppProvider({ children }) {
 
   const clearCart = useCallback(() => setCartSafe([]), [setCartSafe]);
 
-  const placeOrder = useCallback(() => {
+  const placeOrder = useCallback(async () => {
     if (!currentUser) {
       return { ok: false, error: 'Connecte-toi pour passer commande.' };
     }
@@ -549,22 +622,38 @@ export function AppProvider({ children }) {
         };
       }
     }
+    const items = lines.map(({ product, qty }) => ({
+      productId: product.id,
+      name: product.name,
+      price: product.price,
+      qty,
+      emoji: product.emoji,
+    }));
     const order = {
       id: uid('o'),
       ref: makeOrderRef(),
       userId: currentUser.id,
-      items: lines.map(({ product, qty }) => ({
-        productId: product.id,
-        name: product.name,
-        price: product.price,
-        qty,
-        emoji: product.emoji,
-      })),
+      items,
       total: Number(lines.reduce((sum, line) => sum + line.product.price * line.qty, 0).toFixed(2)),
       status: 'en_attente',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+
+    if (modeRef.current === 'api') {
+      // Rien n'est affiché comme réussi tant que MariaDB n'a pas confirmé
+      // l'écriture et la décrémentation des stocks.
+      try {
+        const data = await api.placeOrder({ ref: order.ref, items });
+        applyRemote(data);
+        setCartSafe([]);
+        setCartOpen(false);
+        return { ok: true, order: data.order || order };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Commande impossible.' };
+      }
+    }
+
     commit((dbNow) => ({
       ...dbNow,
       orders: [order, ...dbNow.orders],
@@ -576,9 +665,9 @@ export function AppProvider({ children }) {
     setCartSafe([]);
     setCartOpen(false);
     return { ok: true, order };
-  }, [commit, currentUser, setCartSafe]);
+  }, [applyRemote, commit, currentUser, setCartSafe]);
 
-  const requestMembership = useCallback(({ name, classe }) => {
+  const requestMembership = useCallback(async ({ name, classe }) => {
     if (!currentUser) return { ok: false, error: 'Connecte-toi pour demander ta carte.' };
     const existing = getMembership(dbRef.current, currentUser.id);
     if (existing?.status === 'validee') return { ok: false, error: 'Ton adhésion est déjà validée.' };
@@ -599,16 +688,34 @@ export function AppProvider({ children }) {
       requestedAt: new Date().toISOString(),
       decidedAt: null,
     };
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.requestMembership({ name: cleanName, classe: cleanClass });
+        applyRemote(data);
+        return { ok: true, membership };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Demande impossible.' };
+      }
+    }
     commit((current) => ({ ...current, memberships: [membership, ...current.memberships] }));
     return { ok: true, membership };
-  }, [commit, currentUser]);
+  }, [applyRemote, commit, currentUser]);
 
   // L'élève peut retirer une demande en attente ; l'historique est conservé.
-  const cancelMembershipRequest = useCallback(() => {
+  const cancelMembershipRequest = useCallback(async () => {
     if (!currentUser) return { ok: false, error: 'Connecte-toi pour gérer ton adhésion.' };
     const current = getMembership(dbRef.current, currentUser.id);
     if (!current || current.status !== 'en_attente') {
       return { ok: false, error: 'Tu n’as aucune demande en attente à annuler.' };
+    }
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.cancelMembership();
+        applyRemote(data);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Annulation impossible.' };
+      }
     }
     commit((dbNow) => ({
       ...dbNow,
@@ -619,9 +726,9 @@ export function AppProvider({ children }) {
       ),
     }));
     return { ok: true };
-  }, [commit, currentUser]);
+  }, [applyRemote, commit, currentUser]);
 
-  const signupActivity = useCallback((activityId) => {
+  const signupActivity = useCallback(async (activityId) => {
     if (!currentUser) return { ok: false, error: 'Connecte-toi pour t’inscrire à une activité.' };
     const current = dbRef.current;
     const activity = current.activities.find((candidate) => candidate.id === activityId);
@@ -639,12 +746,30 @@ export function AppProvider({ children }) {
       userId: currentUser.id,
       createdAt: new Date().toISOString(),
     };
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.signupActivity(activityId);
+        applyRemote(data);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Inscription impossible.' };
+      }
+    }
     commit((dbNow) => ({ ...dbNow, registrations: [...dbNow.registrations, registration] }));
     return { ok: true };
-  }, [commit, currentUser]);
+  }, [applyRemote, commit, currentUser]);
 
-  const cancelActivity = useCallback((activityId) => {
+  const cancelActivity = useCallback(async (activityId) => {
     if (!currentUser) return { ok: false, error: 'Connecte-toi pour gérer tes inscriptions.' };
+    if (modeRef.current === 'api') {
+      try {
+        const data = await api.cancelActivity(activityId);
+        applyRemote(data);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error.message || 'Annulation impossible.' };
+      }
+    }
     commit((current) => ({
       ...current,
       registrations: current.registrations.filter(
@@ -653,7 +778,7 @@ export function AppProvider({ children }) {
       ),
     }));
     return { ok: true };
-  }, [commit, currentUser]);
+  }, [applyRemote, commit, currentUser]);
 
   const guardStaff = useCallback(() => {
     const user = dbRef.current.users.find((candidate) => candidate.id === sessionId);

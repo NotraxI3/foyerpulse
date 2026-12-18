@@ -27,13 +27,13 @@ function ActivityCard({ activity, past = false }) {
   const full = places !== null && places <= 0 && !registered;
   const ratio = activity.capacity > 0 ? Math.min(100, (registrations.length / activity.capacity) * 100) : 0;
 
-  const handleSignup = () => {
+  const handleSignup = async () => {
     if (!currentUser) {
       navigate(`/connexion?redirect=${encodeURIComponent('/activites')}`);
       notify('Connecte-toi pour t’inscrire à cette activité.', 'info', 'Un compte est nécessaire');
       return;
     }
-    const result = signupActivity(activity.id);
+    const result = await signupActivity(activity.id);
     if (result.ok) {
       notify(`Tu es inscrit à « ${activity.title} ». À très vite !`, 'success', 'Inscription confirmée');
     } else {
@@ -41,8 +41,8 @@ function ActivityCard({ activity, past = false }) {
     }
   };
 
-  const handleCancel = () => {
-    const result = cancelActivity(activity.id);
+  const handleCancel = async () => {
+    const result = await cancelActivity(activity.id);
     if (result.ok) {
       notify(`Ton inscription à « ${activity.title} » a été annulée.`, 'info');
     } else {

@@ -107,6 +107,17 @@ function normValue($value)
     return $value;
 }
 
+function validClass($value): string
+{
+    $classes = [
+        'Seconde 1', 'Seconde 2', 'Seconde 3', 'Seconde 4', 'Seconde 5', 'Seconde 6',
+        'Première 1', 'Première 2', 'Première 3', 'Première 4', 'Première 5', 'Première 6', 'Première ST2S',
+        'Terminale 1', 'Terminale 2', 'Terminale 3', 'Terminale 4', 'Terminale 5', 'Terminale 6', 'Terminale ST2S',
+    ];
+    $class = text($value, 60);
+    return in_array($class, $classes, true) ? $class : '';
+}
+
 /* ---------- Connexion à la base ---------- */
 function database(array $config): PDO
 {
@@ -239,7 +250,8 @@ const MAPS = [
         'gradient' => 'gradient', 'active' => 'active',
     ],
     'orders' => [
-        'id' => 'id', 'ref' => 'ref', 'user_id' => 'user_id', 'items' => 'items_json',
+        // Le site lit `userId` partout : la colonne SQL reste user_id.
+        'id' => 'id', 'ref' => 'ref', 'userId' => 'user_id', 'items' => 'items_json',
         'total' => 'total', 'status' => 'status', 'createdAt' => 'created_at',
         'updatedAt' => 'updated_at',
     ],
@@ -421,7 +433,10 @@ function bootstrap(PDO $pdo): array
         'users' => $visibleUsers,
         'products' => readCollection($pdo, 'products', $staff ? null : 'active = 1'),
         'activities' => readCollection($pdo, 'activities', $staff ? null : 'published = 1'),
-        'registrations' => readCollection($pdo, 'registrations'),
+        // Un élève ne voit que ses propres inscriptions.
+        'registrations' => $staff
+            ? readCollection($pdo, 'registrations')
+            : readCollection($pdo, 'registrations', 'user_id = ?', [$uid]),
         'memberships' => $staff
             ? readCollection($pdo, 'memberships')
             : readCollection($pdo, 'memberships', 'user_id = ?', [$uid]),
@@ -750,6 +765,163 @@ try {
             if ($id === $user['id']) fail('Tu ne peux pas modifier ton propre rôle de propriétaire.');
             if (!rowExists($pdo, 'users', $id)) fail('Compte introuvable.');
             execSql($pdo, 'UPDATE users SET role = ? WHERE id = ?', [$role, $id]);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        /* ---------- Actions de l'élève : écriture directe, confirmée par la base ---------- */
+
+        case 'place_order': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi pour passer commande.', 401);
+            $body = requestBody();
+            $items = $body['items'] ?? [];
+            if (is_string($items)) $items = json_decode($items, true) ?: [];
+            if (!is_array($items) || !$items) fail('Ton panier est vide.');
+
+            // On vérifie d'abord hors transaction pour refuser les commandes invalides.
+            $trusted = [];
+            $total = 0.0;
+            foreach ($items as $item) {
+                if (!is_array($item)) continue;
+                $productId = text($item['productId'] ?? '', 64);
+                $qty = max(0, (int)($item['qty'] ?? 0));
+                if ($productId === '' || $qty === 0) continue;
+                $product = one($pdo, 'SELECT name, price, stock, emoji, active FROM products WHERE id = ?', [$productId]);
+                if (!$product || !(int)$product['active'] || (int)$product['stock'] < $qty) {
+                    fail('Un produit de ta commande n’est plus disponible.');
+                }
+                $price = (float)$product['price'];
+                $trusted[] = [
+                    'productId' => $productId,
+                    'name' => (string)$product['name'],
+                    'price' => $price,
+                    'qty' => $qty,
+                    'emoji' => (string)($product['emoji'] ?? '🍽️'),
+                ];
+                $total += $price * $qty;
+            }
+            if (!$trusted) fail('Ton panier est vide.');
+
+            $id = 'o_' . bin2hex(random_bytes(8));
+            $ref = text($body['ref'] ?? '', 30) ?: ('FP-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2))));
+            $now = date('Y-m-d H:i:s');
+            $pdo->beginTransaction();
+            try {
+                // Verrouillage des stocks : deux élèves ne peuvent pas acheter le dernier article.
+                foreach ($trusted as $item) {
+                    $lock = one($pdo, 'SELECT stock, active FROM products WHERE id = ? FOR UPDATE', [$item['productId']]);
+                    if (!$lock || !(int)$lock['active'] || (int)$lock['stock'] < $item['qty']) {
+                        throw new RuntimeException('Un produit de ta commande n’est plus disponible.');
+                    }
+                }
+                execSql($pdo,
+                    'INSERT INTO orders (id, ref, user_id, items_json, total, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    [$id, $ref, $user['id'], normValue($trusted), round($total, 2), 'en_attente', $now, $now]
+                );
+                foreach ($trusted as $item) {
+                    execSql($pdo, 'UPDATE products SET stock = GREATEST(0, stock - ?) WHERE id = ?', [$item['qty'], $item['productId']]);
+                }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                fail($e->getMessage() !== '' ? $e->getMessage() : 'Commande impossible.');
+            }
+
+            $created = [
+                'id' => $id, 'ref' => $ref, 'userId' => $user['id'], 'items' => $trusted,
+                'total' => round($total, 2), 'status' => 'en_attente',
+                'createdAt' => toIso($now), 'updatedAt' => toIso($now),
+            ];
+            respond(['ok' => true, 'order' => $created] + bootstrap($pdo));
+        }
+
+        case 'request_membership': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi pour demander ta carte.', 401);
+            $body = requestBody();
+            $name = text($body['name'] ?? '', 180);
+            $classe = validClass($body['classe'] ?? '');
+            if ($name === '') fail('Indique ton nom complet.');
+            if ($classe === '') fail('Choisis une classe dans la liste proposée.');
+            $existing = one($pdo, 'SELECT status FROM memberships WHERE user_id = ? ORDER BY requested_at DESC LIMIT 1', [$user['id']]);
+            if ($existing && $existing['status'] === 'validee') fail('Ton adhésion est déjà validée.');
+            if ($existing && $existing['status'] === 'en_attente') fail('Ta demande est déjà en attente de validation.');
+            $id = 'm_' . bin2hex(random_bytes(8));
+            $now = date('Y-m-d H:i:s');
+            execSql($pdo,
+                'INSERT INTO memberships (id, user_id, name, classe, status, number, requested_at, decided_at, decided_by) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, NULL)',
+                [$id, $user['id'], $name, $classe, 'en_attente', $now]
+            );
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'cancel_membership': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi pour gérer ton adhésion.', 401);
+            execSql($pdo,
+                "UPDATE memberships SET status = 'annulee', decided_at = ? WHERE user_id = ? AND status = 'en_attente'",
+                [date('Y-m-d H:i:s'), $user['id']]
+            );
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'signup_activity': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi pour t’inscrire à une activité.', 401);
+            $activityId = text(requestBody()['id'] ?? '', 64);
+            if ($activityId === '') fail('Activité introuvable.');
+            $pdo->beginTransaction();
+            try {
+                $activity = one($pdo, 'SELECT capacity, published FROM activities WHERE id = ? FOR UPDATE', [$activityId]);
+                if (!$activity || !(int)$activity['published']) throw new RuntimeException('Cette activité est introuvable.');
+                if (one($pdo, 'SELECT id FROM registrations WHERE activity_id = ? AND user_id = ?', [$activityId, $user['id']])) {
+                    throw new RuntimeException('Tu es déjà inscrit à cette activité.');
+                }
+                $capacity = (int)$activity['capacity'];
+                if ($capacity > 0) {
+                    $taken = (int)one($pdo, 'SELECT COUNT(*) AS n FROM registrations WHERE activity_id = ?', [$activityId])['n'];
+                    if ($taken >= $capacity) throw new RuntimeException('Cette activité est complète.');
+                }
+                execSql($pdo,
+                    'INSERT INTO registrations (id, activity_id, user_id, created_at) VALUES (?, ?, ?, ?)',
+                    ['r_' . bin2hex(random_bytes(8)), $activityId, $user['id'], date('Y-m-d H:i:s')]
+                );
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                fail($e->getMessage() !== '' ? $e->getMessage() : 'Inscription impossible.');
+            }
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'cancel_activity': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi pour gérer tes inscriptions.', 401);
+            $activityId = text(requestBody()['id'] ?? '', 64);
+            if ($activityId === '') fail('Activité introuvable.');
+            execSql($pdo, 'DELETE FROM registrations WHERE activity_id = ? AND user_id = ?', [$activityId, $user['id']]);
+            respond(['ok' => true] + bootstrap($pdo));
+        }
+
+        case 'update_profile': {
+            $user = currentUser($pdo);
+            if (!$user) fail('Connecte-toi pour modifier ton profil.', 401);
+            $body = requestBody();
+            $first = text($body['firstName'] ?? '', 120);
+            $last = text($body['lastName'] ?? '', 120);
+            $email = mb_strtolower(text($body['email'] ?? '', 255), 'UTF-8');
+            $classe = validClass($body['classe'] ?? '');
+            if ($first === '' || $last === '') fail('Le prénom et le nom sont obligatoires.');
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Cette adresse e-mail ne semble pas valide.');
+            if ($classe === '' && !isStaff($user)) fail('Choisis une classe dans la liste proposée.');
+            if ($classe === '') $classe = text($user['classe'], 60);
+            if (one($pdo, 'SELECT id FROM users WHERE LOWER(email) = ? AND id <> ?', [$email, $user['id']])) {
+                fail('Cette adresse e-mail est déjà utilisée par un autre compte.');
+            }
+            execSql($pdo,
+                'UPDATE users SET first_name = ?, last_name = ?, email = ?, classe = ? WHERE id = ?',
+                [$first, $last, $email, $classe, $user['id']]
+            );
             respond(['ok' => true] + bootstrap($pdo));
         }
 

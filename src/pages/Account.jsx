@@ -94,16 +94,16 @@ export default function Account() {
     navigate('/');
   };
 
-  const handleCancel = (activity) => {
-    const result = cancelActivity(activity.id);
+  const handleCancel = async (activity) => {
+    const result = await cancelActivity(activity.id);
     if (result.ok) notify(`Inscription à « ${activity.title} » annulée.`, 'info');
     else notify(result.error, 'error');
   };
 
-  const saveProfile = (event) => {
+  const saveProfile = async (event) => {
     event.preventDefault();
     setProfileError('');
-    const result = updateProfile(profile);
+    const result = await updateProfile(profile);
     if (!result.ok) {
       setProfileError(result.error);
       notify(result.error, 'error');

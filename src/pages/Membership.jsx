@@ -30,11 +30,11 @@ export default function Membership() {
   const [submitting, setSubmitting] = useState(false);
   const [cancelConfirm, setCancelConfirm] = useState(false);
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     setError('');
     setSubmitting(true);
-    const result = requestMembership({ name, classe });
+    const result = await requestMembership({ name, classe });
     setSubmitting(false);
     if (!result.ok) {
       setError(result.error);
@@ -297,8 +297,8 @@ export default function Membership() {
         message="Ta demande en attente sera annulée. Tu pourras en envoyer une nouvelle quand tu veux, depuis cette page."
         confirmLabel="Annuler la demande"
         onCancel={() => setCancelConfirm(false)}
-        onConfirm={() => {
-          const result = cancelMembershipRequest();
+        onConfirm={async () => {
+          const result = await cancelMembershipRequest();
           setCancelConfirm(false);
           if (!result.ok) notify(result.error, 'error');
           else notify('Ta demande a bien été annulée.', 'info', 'Demande annulée');

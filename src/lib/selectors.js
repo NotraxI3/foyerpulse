@@ -57,9 +57,15 @@ export function pastActivities(db) {
     .sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
+// Certaines bases installées avant la correction du champ peuvent encore
+// renvoyer `user_id` : on accepte les deux formes.
+export function orderUserId(order) {
+  return order?.userId || order?.user_id || '';
+}
+
 export function ordersForUser(db, userId) {
   return db.orders
-    .filter((order) => order.userId === userId)
+    .filter((order) => orderUserId(order) === userId)
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 

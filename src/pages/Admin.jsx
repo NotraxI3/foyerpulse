@@ -41,6 +41,7 @@ import {
   allMemberships,
   budgetTotals,
   getUser,
+  orderUserId,
   pendingMemberships,
 } from '../lib/selectors.js';
 import {
@@ -533,7 +534,7 @@ export default function Admin() {
     .filter((order) => {
       const term = orderSearch.trim().toLowerCase();
       if (!term) return true;
-      const user = getUser(db, order.userId);
+      const user = getUser(db, orderUserId(order));
       return `${order.ref} ${user ? fullName(user) : ''}`.toLowerCase().includes(term);
     });
   const filteredProducts = db.products.filter((product) =>
@@ -822,7 +823,7 @@ export default function Admin() {
                   {sortedOrders.length ? (
                     <div className="admin-list">
                       {sortedOrders.slice(0, 4).map((order) => {
-                        const user = getUser(db, order.userId);
+                        const user = getUser(db, orderUserId(order));
                         return (
                           <div className="admin-order-row" key={order.id}>
                             <span className="admin-order-row__emoji">{order.items[0]?.emoji || '🍽️'}</span>
@@ -1010,7 +1011,7 @@ export default function Admin() {
               {filteredOrders.length ? (
                 <div className="admin-orders">
                   {filteredOrders.map((order) => {
-                    const user = getUser(db, order.userId);
+                    const user = getUser(db, orderUserId(order));
                     return (
                       <article className="admin-order-card" key={order.id}>
                         <div className="admin-order-card__head">

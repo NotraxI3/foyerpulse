@@ -49,14 +49,14 @@ export default function CartDrawer() {
     return () => document.removeEventListener('keydown', onKey);
   }, [cartOpen, setCartOpen]);
 
-  const handleOrder = () => {
+  const handleOrder = async () => {
     if (!currentUser) {
       setCartOpen(false);
       navigate('/connexion?redirect=/boutique');
       notify('Connecte-toi pour finaliser ta commande.', 'info', 'Un compte est nécessaire');
       return;
     }
-    const result = placeOrder();
+    const result = await placeOrder();
     if (!result.ok) {
       notify(result.error, 'error', 'Commande impossible');
       return;

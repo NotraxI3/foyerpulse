@@ -157,6 +157,13 @@ export const api = {
   deleteNews: (id) => call('delete_news', { id }),
   saveBudget: (payload) => call('save_budget', payload),
   deleteBudget: (id) => call('delete_budget', { id }),
+  // Actions de l'élève : écriture directe dans MariaDB, confirmée avant le message de réussite.
+  placeOrder: (payload) => call('place_order', payload),
+  requestMembership: (payload) => call('request_membership', payload),
+  cancelMembership: () => call('cancel_membership'),
+  signupActivity: (activityId) => call('signup_activity', { id: activityId }),
+  cancelActivity: (activityId) => call('cancel_activity', { id: activityId }),
+  updateProfile: (payload) => call('update_profile', payload),
   setOrderStatus: (id, status) => call('set_order_status', { id, status }),
   setMembershipStatus: (id, status) => call('set_membership_status', { id, status }),
   setUserRole: (id, role) => call('set_user_role', { id, role }),
