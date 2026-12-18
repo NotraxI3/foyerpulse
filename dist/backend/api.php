@@ -218,7 +218,11 @@ function currentUser(PDO $pdo): ?array
 
 function safeUser(array $user): array
 {
-    unset($user['password_hash']);
+    // Accepte une ligne SQL brute (first_name) ou déjà formatée (firstName).
+    if (isset($user['first_name']) && !isset($user['firstName'])) {
+        $user = formatRow('users', $user);
+    }
+    unset($user['passwordHash'], $user['password_hash']);
     return $user;
 }
 
@@ -482,6 +486,7 @@ try {
                 fail('Adresse e-mail ou mot de passe incorrect.');
             }
             $_SESSION['foyerpulse_user'] = $user['id'];
+            $user = one($pdo, 'SELECT * FROM users WHERE id = ?', [$user['id']]);
             respond(['ok' => true, 'user' => safeUser($user)] + bootstrap($pdo));
         }
 
@@ -733,7 +738,9 @@ try {
             $status = text($body['status'] ?? '', 30);
             if (!in_array($status, ['en_attente', 'prete', 'recuperee'], true)) fail('Statut de commande inconnu.');
             if (!rowExists($pdo, 'orders', $id)) fail('Commande introuvable.');
-            upsert($pdo, 'orders', ['id' => $id, 'status' => $status, 'updatedAt' => date('c')], ['id', 'status', 'updatedAt']);
+            // Mise à jour directe : un upsert partiel échouerait car les colonnes
+            // obligatoires de la commande (ref, user_id, items_json...) manqueraient.
+            execSql($pdo, 'UPDATE orders SET status = ?, updated_at = ? WHERE id = ?', [$status, date('Y-m-d H:i:s'), $id]);
             respond(['ok' => true] + bootstrap($pdo));
         }
 
@@ -1021,7 +1028,9 @@ try {
                         $applied++;
                     } else {
                         if ($remove) fail('Les commandes ne sont pas supprimées.', 403);
-                        upsert($pdo, 'orders', ['id' => $id, 'status' => $data['status'] ?? 'en_attente', 'updatedAt' => $data['updatedAt'] ?? date('c')], ['id', 'status', 'updatedAt']);
+                        $status = text($data['status'] ?? 'en_attente', 30);
+                        if (!in_array($status, ['en_attente', 'prete', 'recuperee'], true)) fail('Statut de commande inconnu.');
+                        execSql($pdo, 'UPDATE orders SET status = ?, updated_at = ? WHERE id = ?', [$status, toDbDate($data['updatedAt'] ?? date('c'), date('Y-m-d H:i:s')), $id]);
                         $applied++;
                     }
                     continue;

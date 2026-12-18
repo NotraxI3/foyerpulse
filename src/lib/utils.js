@@ -67,12 +67,16 @@ export function uid(prefix = 'id') {
 }
 
 export function initials(firstName = '', lastName = '') {
-  return `${(firstName[0] || '').toUpperCase()}${(lastName[0] || '').toUpperCase()}`;
+  const f = String(firstName || '').trim();
+  const l = String(lastName || '').trim();
+  return `${(f[0] || '?').toUpperCase()}${(l[0] || '').toUpperCase()}`;
 }
 
 export function fullName(user) {
   if (!user) return '';
-  return `${user.firstName} ${user.lastName}`.trim();
+  const first = user.firstName ?? user.first_name ?? '';
+  const last = user.lastName ?? user.last_name ?? '';
+  return `${first} ${last}`.trim() || user.name || '';
 }
 
 export function cx(...names) {

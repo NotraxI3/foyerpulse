@@ -438,7 +438,9 @@ export function AppProvider({ children }) {
           classe: cleanClass,
         });
         applyRemote(data);
-        return { ok: true, user: data.user };
+        // Sécurité : si jamais la réponse ne contenait pas le profil complet,
+        // on s'appuie sur les valeurs saisies pour éviter un affichage "undefined".
+        return { ok: true, user: data.user || { firstName: cleanFirst, lastName: cleanLast, email: cleanEmail, classe: cleanClass } };
       } catch (error) {
         return { ok: false, error: error.message };
       }
